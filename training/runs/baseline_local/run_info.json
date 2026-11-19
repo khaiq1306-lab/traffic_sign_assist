@@ -1,0 +1,13 @@
+{
+  "name": "baseline_local",
+  "model": "yolov8n.pt",
+  "data": "C:\\Users\\Admin\\AppData\\Local\\Temp\\ssa_data_3poaf95v\\data.yaml",
+  "imgsz": 640,
+  "epochs": 60,
+  "batch": 16,
+  "seed": 42,
+  "device": "0",
+  "patience": 15,
+  "map50": 0.8824,
+  "map50_95": 0.7085
+}

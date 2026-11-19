@@ -1,0 +1,34 @@
+{
+  "name": "demo chuan: bien 60 -> toc do 50 -> 65 (muc 2) -> bien 40 khi van 65 (muc 3) -> giam duoi 40 (muc 0) -> bien het han che (go gioi han)",
+  "events": [
+    {"t": 0, "type": "sign", "cls": "P.127*60", "frames": 5},
+    {"t": 2, "type": "speed", "kmh": 50},
+    {"t": 3, "type": "speed", "kmh": 50},
+    {"t": 4, "type": "speed", "kmh": 50},
+    {"t": 8, "type": "speed", "kmh": 65},
+    {"t": 9, "type": "speed", "kmh": 65},
+    {"t": 10, "type": "speed", "kmh": 65},
+    {"t": 11, "type": "speed", "kmh": 65},
+    {"t": 12, "type": "speed", "kmh": 65},
+    {"t": 12, "type": "sign", "cls": "P.127*40", "frames": 5},
+    {"t": 13, "type": "speed", "kmh": 65},
+    {"t": 14, "type": "speed", "kmh": 65},
+    {"t": 18, "type": "speed", "kmh": 35},
+    {"t": 20, "type": "speed", "kmh": 35},
+    {"t": 21, "type": "speed", "kmh": 35},
+    {"t": 20, "type": "sign", "cls": "end_speed_limit", "frames": 5},
+    {"t": 22, "type": "speed", "kmh": 80},
+    {"t": 24, "type": "speed", "kmh": 80},
+    {"t": 26, "type": "speed", "kmh": 80},
+    {"t": 32, "type": "speed", "kmh": 100},
+    {"t": 34, "type": "speed", "kmh": 100},
+    {"t": 40, "type": "speed", "kmh": 0}
+  ],
+  "expect": [
+    {"t": 3, "level": 0},
+    {"t": 9, "level": 2},
+    {"t": 14, "level": 3},
+    {"t": 18, "level": 0},
+    {"t": 24, "level": 0}
+  ]
+}

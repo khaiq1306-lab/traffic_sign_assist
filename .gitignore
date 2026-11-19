@@ -1,0 +1,9 @@
+output/
+__pycache__/
+*.pyc
+*.pt
+.venv/
+# dataset lớn không đưa vào Git (xem data/DATASET.md, tải riêng hoặc Google Drive)
+data/images/
+data/labels/
+data/splits/

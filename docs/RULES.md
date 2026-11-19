@@ -1,0 +1,77 @@
+# RULES.md — Quy tắc cảnh báo & công thức điểm (khớp code trong core/)
+
+Tài liệu này mô tả đúng hành vi các module đã code (`speed_limit_memory.py`, `alert_logic.py`, `prohibition.py`, `violation_log.py`, `driving_score.py`, `engine.py`).
+
+## 1. Bộ nhớ giới hạn hiệu lực (`SpeedLimitMemory`)
+
+- Chỉ cập nhật giới hạn khi **cùng một lớp** xuất hiện **≥ `stable_frames` khung LIÊN TIẾP** với `conf ≥ conf_threshold`. Khung không có biển đó làm **đứt chuỗi đếm** (phải đếm lại từ 1).
+- Lớp `end_speed_limit` ổn định tương tự → `current_limit = None` (gỡ giới hạn).
+- Giữ giới hạn cho đến khi gặp `end_speed_limit` hoặc một biển giới hạn khác (đủ ổn định).
+- Hai biển giới hạn khác nhau trong cùng khung: chỉ xét **biển có conf cao nhất**.
+- Nhận diện sai thoáng qua (< `stable_frames` khung) bị bỏ qua.
+- `reset()` xóa toàn bộ trạng thái.
+
+## 2. Cảnh báo 4 mức (`AlertLogic`)
+
+| Mức | Điều kiện (limit ≠ None) |
+| --- | --- |
+| 0 | `speed < warn_ratio * limit`, hoặc `limit is None` |
+| 1 | `speed ≥ warn_ratio * limit` |
+| 2 | `speed > limit` |
+| 3 | `speed > limit + level3_over_kmh` **hoặc** vượt liên tục `> level3_over_seconds` |
+
+- **Hysteresis**: chỉ hạ từ mức k xuống khi `speed < ngưỡng-vào-của-mức-k − hysteresis_kmh`, với ngưỡng vào: mức 1 = `warn_ratio*limit`, mức 2 = `limit`, mức 3 = `limit + level3_over_kmh`. Nhờ đó cảnh báo không bật/tắt liên tục quanh ngưỡng.
+- Đổi limit giữa chừng (vd 60→40): đánh giá lại **ngay** với limit mới ở lần `update` tiếp theo; bộ đếm "vượt liên tục" giữ nguyên nếu tốc độ vẫn vượt limit mới, ngược lại reset.
+- Mọi thời gian lấy từ tham số `ts` (không dùng đồng hồ thật).
+
+## 3. Log vi phạm (`ViolationLog`, bảng SQLite `violations`)
+
+- Vi phạm **bắt đầu** khi `level ≥ 2`, **kết thúc** khi `level < 2`.
+- Trong lúc mở: cập nhật `max_speed`, `max_level`; `limit` giữ giá trị tại thời điểm bắt đầu.
+- `close_open(ts)` đóng vi phạm đang mở (kết thúc chuyến hoặc mất tín hiệu).
+- `records()` trả các bản ghi của đúng `trip_id`, sắp theo `start_ts`.
+
+## 4. Công thức điểm lái xe (`compute_score`, 0–100)
+
+```
+điểm = start − Σ [ per_violation + per_kmh_over·(max_speed − limit) + per_second_over·duration_s ]
+```
+
+kẹp trong [0, 100], làm tròn int; `max_speed − limit` không bao giờ âm; không vi phạm → đúng `start`.
+
+**Ví dụ 1** — một vi phạm: limit 60, max_speed 65, duration 8 s:
+`100 − (3 + 0.5·5 + 0.2·8) = 100 − 7.1 = 92.9 → 93`.
+
+**Ví dụ 2** — kịch bản demo (`scenarios/demo_basic.json`): một vi phạm limit 60, max 65, duration 10 s:
+`100 − (3 + 0.5·5 + 0.2·10) = 100 − 7.5 = 92.5 → 92` (Python làm tròn chẵn).
+
+## 5. Mất tín hiệu tốc độ (`Engine.tick`)
+
+- Nếu quá `speed_timeout_s` kể từ `SpeedMsg` cuối: `signal_ok = False`, `level = 0`, đóng vi phạm đang mở, và **không ghi vi phạm mới** dựa trên số cũ.
+- Nhận lại tốc độ → `signal_ok = True`, tiếp tục bình thường.
+
+## 6. Cảnh báo biển cấm (`ProhibitionMonitor`, module `prohibition.py`)
+
+- Biển cấm = lớp `P.*` (trừ `P.127*` do bộ nhớ tốc độ xử lý) và `B.*`; ý nghĩa và nhóm nằm trong `PROHIBITIONS` (nhóm `direction`/`vehicle`/`stop_park`/`other`), lớp `P.*` mới tự suy nhóm theo dải mã QCVN 41.
+- Chỉ phát `ProhibitionMsg` khi **cùng một lớp cấm** xuất hiện **≥ `limit_memory.stable_frames` khung LIÊN TIẾP** với `conf ≥ limit_memory.conf`; khung không có biển đó làm đứt chuỗi. Nhiều biển cấm trong cùng khung: chỉ xét **biển conf cao nhất**.
+- Chỉ báo **một lần cho mỗi lần xuất hiện**; khi biển biến mất khỏi khung thì reset, lần sau thấy lại sẽ báo lại (mỗi lần tài xế tới gần biển ở đường mới).
+- `EngineState.prohibition` giữ cảnh báo mới nhất trong `prohibition_ttl_s` giây (quá hạn thì `tick` xóa khỏi state); `Runner.prohibitions` lưu toàn bộ chuỗi cảnh báo của chuyến và gửi ra các alert sink (firmware ESP32 bỏ qua mọi dòng `type != "alert"`).
+
+## 7. Tham số trong `config.yaml`
+
+| Khóa | Ý nghĩa | Mặc định |
+| --- | --- | --- |
+| `mode` | `simulation` \| `real` | simulation |
+| `simulation.use_video` | mô phỏng bằng video thật hay chỉ kịch bản logic | false |
+| `simulation.scenario` / `video` | đường dẫn kịch bản / video dự phòng | scenarios/demo_basic.json / "" |
+| `real.camera_url` / `serial_port` / `baud` | stream ESP32-CAM / cổng Serial | http://192.168.4.1:81/stream / COM3 / 115200 |
+| `detector.weights` / `conf` / `classes` | trọng số YOLO / ngưỡng conf / file lớp | training/runs/best.pt / 0.5 / data/classes.yaml |
+| `limit_memory.stable_frames` / `conf` | số khung liên tiếp / ngưỡng tin cậy để nhận biển | 3 / 0.6 |
+| `alert.warn_ratio` | mức 1 bắt đầu từ bao nhiêu % giới hạn | 0.9 |
+| `alert.level3_over_kmh` | vượt bao nhiêu km/h thì lên mức 3 | 10 |
+| `alert.level3_over_seconds` | vượt liên tục bao nhiêu giây thì lên mức 3 | 5 |
+| `alert.hysteresis_kmh` | biên chống nhấp nháy khi hạ mức | 2 |
+| `speed_timeout_s` | quá lâu không có SpeedMsg thì báo mất tín hiệu | 2.0 |
+| `prohibition_ttl_s` | cảnh báo biển cấm hiển thị bao lâu kể từ khi phát hiện ổn định | 5.0 |
+| `score.*` | công thức điểm (mục 4) | start 100, per_violation 3, per_kmh_over 0.5, per_second_over 0.2 |
+| `db_path` | file SQLite log vi phạm | output/violations.db |

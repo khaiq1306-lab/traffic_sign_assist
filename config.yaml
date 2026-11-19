@@ -1,0 +1,10 @@
+mode: simulation            # simulation | real
+simulation: {use_video: false, scenario: scenarios/demo_basic.json, video: ""}
+real: {camera_url: "http://192.168.4.1:81/stream", serial_port: "COM3", baud: 115200}
+detector: {weights: training/runs/best.pt, conf: 0.25, imgsz: 960, classes: data/classes.yaml, speed_classifier: training/runs/speed_classifier.pt}  # imgsz=960 + conf=0.25 tăng recall biển nhỏ; Stage-2 speed_classifier đọc chính xác số tốc độ từ ảnh crop gốc
+limit_memory: {stable_frames: 3, conf: 0.45, window_size: 5, max_gap: 1}  # cửa sổ trượt 5 khung (cho phép hụt/rung 1 khung) + trọng số diện tích bbox
+alert: {warn_ratio: 0.9, level3_over_kmh: 10, level3_over_seconds: 5, hysteresis_kmh: 2}
+speed_timeout_s: 2.0
+prohibition_ttl_s: 5.0   # cảnh báo biển cấm chỉ hiển thị trong 5s kể từ khi phát hiện ổn định
+score: {start: 100, per_violation: 3, per_kmh_over: 0.5, per_second_over: 0.2}
+db_path: output/violations.db

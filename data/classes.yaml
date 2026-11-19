@@ -1,0 +1,178 @@
+# Danh sach lop runtime - name phai khop voi "names" trong data.yaml cua dataset (ma QCVN).
+# speed_value: gia tri gioi han (km/h) voi bien P.127; null voi cac lop khac.
+# id 52 end_speed_limit (DP.134/135), id 53-57 = P.127*70..120 (tu nguon Hugging Face).
+classes:
+  - id: 0
+    name: 'W.224'
+    speed_value: null
+  - id: 1
+    name: 'W.205c'
+    speed_value: null
+  - id: 2
+    name: 'P.102'
+    speed_value: null
+  - id: 3
+    name: 'R.302a'
+    speed_value: null
+  - id: 4
+    name: 'W.205a'
+    speed_value: null
+  - id: 5
+    name: 'W.207'
+    speed_value: null
+  - id: 6
+    name: 'W.201a'
+    speed_value: null
+  - id: 7
+    name: 'P.123a'
+    speed_value: null
+  - id: 8
+    name: 'I.434a'
+    speed_value: null
+  - id: 9
+    name: 'R.303'
+    speed_value: null
+  - id: 10
+    name: 'P.130'
+    speed_value: null
+  - id: 11
+    name: 'I.409'
+    speed_value: null
+  - id: 12
+    name: 'R.415a'
+    speed_value: null
+  - id: 13
+    name: 'W.245a'
+    speed_value: null
+  - id: 14
+    name: 'P.106a*Xe tải'
+    speed_value: null
+  - id: 15
+    name: 'W.203c'
+    speed_value: null
+  - id: 16
+    name: 'P.117*'
+    speed_value: null
+  - id: 17
+    name: 'P.124a*'
+    speed_value: null
+  - id: 18
+    name: 'P.107'
+    speed_value: null
+  - id: 19
+    name: 'P.124d'
+    speed_value: null
+  - id: 20
+    name: 'P.103a'
+    speed_value: null
+  - id: 21
+    name: 'W.203b'
+    speed_value: null
+  - id: 22
+    name: 'W.221b'
+    speed_value: null
+  - id: 23
+    name: 'P.111'
+    speed_value: null
+  - id: 24
+    name: 'P.129'
+    speed_value: null
+  - id: 25
+    name: 'S.505a*Xe máy'
+    speed_value: null
+  - id: 26
+    name: 'W.246a'
+    speed_value: null
+  - id: 27
+    name: 'W.225'
+    speed_value: null
+  - id: 28
+    name: 'S.505a*Xe tải và công'
+    speed_value: null
+  - id: 29
+    name: 'P.104'
+    speed_value: null
+  - id: 30
+    name: 'S.505a*Xe tải'
+    speed_value: null
+  - id: 31
+    name: 'Camera'
+    speed_value: null
+  - id: 32
+    name: 'P.123b'
+    speed_value: null
+  - id: 33
+    name: 'W.202b'
+    speed_value: null
+  - id: 34
+    name: 'B.8a'
+    speed_value: null
+  - id: 35
+    name: 'P.137'
+    speed_value: null
+  - id: 36
+    name: 'P.139'
+    speed_value: null
+  - id: 37
+    name: 'W.205b'
+    speed_value: null
+  - id: 38
+    name: 'P.127*50'
+    speed_value: 50
+  - id: 39
+    name: 'P.127*60'
+    speed_value: 60
+  - id: 40
+    name: 'P.127*80'
+    speed_value: 80
+  - id: 41
+    name: 'P.127*40'
+    speed_value: 40
+  - id: 42
+    name: 'R.301e'
+    speed_value: null
+  - id: 43
+    name: 'W.239b*'
+    speed_value: null
+  - id: 44
+    name: 'W.233'
+    speed_value: null
+  - id: 45
+    name: 'I.407a'
+    speed_value: null
+  - id: 46
+    name: 'P.131a'
+    speed_value: null
+  - id: 47
+    name: 'P.124b1'
+    speed_value: null
+  - id: 48
+    name: 'W.210'
+    speed_value: null
+  - id: 49
+    name: 'P.124c'
+    speed_value: null
+  - id: 50
+    name: 'W.201b'
+    speed_value: null
+  - id: 51
+    name: 'W.246c'
+    speed_value: null
+  - id: 52
+    name: 'end_speed_limit'
+    speed_value: null
+  - id: 53
+    name: 'P.127*70'
+    speed_value: 70
+  - id: 54
+    name: 'P.127*90'
+    speed_value: 90
+  - id: 55
+    name: 'P.127*100'
+    speed_value: 100
+  - id: 56
+    name: 'P.127*110'
+    speed_value: 110
+  - id: 57
+    name: 'P.127*120'
+    speed_value: 120

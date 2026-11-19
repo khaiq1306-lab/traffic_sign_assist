@@ -1,0 +1,3 @@
+name,model,data,imgsz,epochs,batch,seed,device,map50,map50_95
+verify,yolov8n.pt,C:\Users\Admin\AppData\Local\Temp\ssa_data_n83n0zz2\data.yaml,640,1,16,42,0,0.4392,0.3339
+baseline_local,yolov8n.pt,C:\Users\Admin\AppData\Local\Temp\ssa_data_3poaf95v\data.yaml,640,60,16,42,0,15,0.8824,0.7085

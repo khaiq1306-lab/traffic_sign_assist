@@ -1,0 +1,1 @@
+N=100 khung | trung bình 36.3 ms (27.6 FPS) | p95 41.6 ms
