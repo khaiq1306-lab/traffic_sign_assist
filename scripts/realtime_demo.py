@@ -20,7 +20,8 @@ import yaml
 
 from core.config import load_config
 from core.detector import Detector
-from core.speed_limit_memory import SpeedLimitMemory
+from core.engine import Engine
+from core.lane_viz import draw_lane_overlay
 from core.sources.video_source import VideoSource
 
 HEADER_COLOR = (0, 200, 0)  # BGR
@@ -41,24 +42,8 @@ def annotate_frame(frame, msg, header_text: str, header_color=HEADER_COLOR):
 
 
 def run_realtime(source: str, camera: int, out: str | None, show: bool, cfg: dict) -> dict:
-    det_cfg = cfg["detector"]
-    detector = Detector(
-        det_cfg["weights"],
-        det_cfg["conf"],
-        det_cfg["classes"],
-        imgsz=det_cfg.get("imgsz", 960),
-        speed_classifier_path=det_cfg.get("speed_classifier", "training/runs/speed_classifier.pt"),
-    )
-    with open(det_cfg["classes"], encoding="utf-8") as f:
-        classes = {c["name"]: c.get("speed_value") for c in yaml.safe_load(f)["classes"]}
-    mem_cfg = cfg["limit_memory"]
-    memory = SpeedLimitMemory(
-        mem_cfg["stable_frames"],
-        mem_cfg["conf"],
-        classes,
-        window_size=mem_cfg.get("window_size"),
-        max_gap=mem_cfg.get("max_gap", 0),
-    )
+    detector = Detector.from_config(cfg)
+    engine = Engine(cfg, trip_id="realtime", db_path=":memory:")
 
     src = VideoSource(camera if source == "webcam" else source)
     vw = None
@@ -78,9 +63,11 @@ def run_realtime(source: str, camera: int, out: str | None, show: bool, cfg: dic
             vw = cv2.VideoWriter(out, cv2.VideoWriter_fourcc(*"mp4v"), src.fps, (w0, h0))
         ts = time.time()
         msg = detector.detect(frame, fid, ts)
-        limit = memory.update(msg)
+        engine.on_detection(msg)
+        st = engine.state()
         fps_now = frames / max(time.time() - t0, 1e-6)
-        annotate_frame(frame, msg, f"limit={limit}  fps={fps_now:.1f}")
+        annotate_frame(frame, msg, f"limit={st.limit}  fps={fps_now:.1f}")
+        draw_lane_overlay(frame, st, detector.lane_boundaries, detector.lane_center_ratio)
         if vw:
             vw.write(frame)
         if show:
@@ -94,9 +81,10 @@ def run_realtime(source: str, camera: int, out: str | None, show: bool, cfg: dic
     if show:
         cv2.destroyAllWindows()
     elapsed = time.time() - t0
+    st = engine.state()
     return {"frames": frames, "elapsed_s": round(elapsed, 2),
             "fps": round(frames / elapsed, 1) if elapsed else 0.0,
-            "limit": memory.current_limit, "out": out}
+            "limit": st.limit, "lane_limits": st.lane_limits, "ego_lane": st.ego_lane, "out": out}
 
 
 def main() -> None:

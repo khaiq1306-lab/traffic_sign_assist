@@ -8,3 +8,18 @@ speed_timeout_s: 2.0
 prohibition_ttl_s: 5.0   # cảnh báo biển cấm chỉ hiển thị trong 5s kể từ khi phát hiện ổn định
 score: {start: 100, per_violation: 3, per_kmh_over: 0.5, per_second_over: 0.2}
 db_path: output/violations.db
+# Giới hạn tốc độ THEO LÀN (biển P.127b/c): gom các biển P.127 thẳng hàng ngang thành bảng phân làn,
+# ước lượng làn xe từ vạch kẻ đường, áp giới hạn của đúng làn đang chạy.
+lane:
+  enabled: true
+  board_classes: ["P.127b", "P.127c", "lane_speed_board"]  # nếu sau này train thêm lớp "bảng" riêng
+  min_lanes: 2              # >= 2 biển thẳng hàng mới coi là bảng theo làn
+  conf: 0.45                # conf tối thiểu của từng biển trong bảng
+  stable_frames: 3          # bảng phải ổn định >= 3 khung trong cửa sổ
+  window_size: 6
+  max_gap: 2
+  board_hold_s: 4.0         # trong 4s sau khi thấy bảng, 1 ô lẻ của bảng không bị hiểu là biển đơn mới
+  unknown_lane_policy: min  # chưa biết làn: min (an toàn, lấy giới hạn thấp nhất) | max | none
+  expand_board: true        # quét thêm vòng tròn đỏ cùng hàng với biển P.127 (bắt ô YOLO bỏ sót)
+  estimator: {enabled: true, roi_top: 0.55, center_ratio: 0.5, every_n_frames: 2}
+  tracker: {window: 15, min_votes: 5, min_conf: 0.4}

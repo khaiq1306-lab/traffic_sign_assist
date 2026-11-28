@@ -54,6 +54,10 @@ class SpeedLimitMemory:
         eff_win = window_size if (window_size and window_size > stable_frames) else (stable_frames + max_gap)
         self._history: deque[tuple[str, float] | None] = deque(maxlen=max(1, eff_win))
         self._missing_streak = 0
+        # change_seq tăng mỗi khi một lớp MỚI được chốt (khác lớp chốt trước đó) -> engine biết
+        # vừa gặp biển giới hạn/biển hết giới hạn mới (dùng để thoát chế độ giới hạn theo làn).
+        self.change_seq = 0
+        self.last_applied_cls: str | None = None
 
     @property
     def current_limit(self) -> int | None:
@@ -65,11 +69,15 @@ class SpeedLimitMemory:
         self._streak = 0
         self._history.clear()
         self._missing_streak = 0
+        self.last_applied_cls = None
 
     def _is_limit_cls(self, cls: str) -> bool:
         return cls == END_LIMIT_CLS or self.classes.get(cls) is not None
 
     def _apply_cls(self, cls: str) -> None:
+        if cls != self.last_applied_cls:
+            self.last_applied_cls = cls
+            self.change_seq += 1
         if cls == END_LIMIT_CLS:
             self._limit = None
         else:

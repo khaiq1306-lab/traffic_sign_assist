@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import streamlit as st
 
 from core.config import load_config
+from core.lane_viz import draw_lane_overlay, lane_text
 from core.prohibition import GROUP_LABEL
 from core.runner import Runner
 
@@ -58,8 +59,10 @@ with st.sidebar:
     st.caption(f"Chế độ đang chạy: **{runner.cfg['mode']}**")
 
     sim = runner.cfg["simulation"]
-    scenario = st.selectbox("Kịch bản (mô phỏng)", [sim["scenario"]],
-                            index=0, disabled=runner.cfg["mode"] != "simulation")
+    scenarios = sorted({sim["scenario"], "scenarios/demo_basic.json", "scenarios/demo_lane.json"})
+    scenario = st.selectbox("Kịch bản (mô phỏng)", scenarios,
+                            index=scenarios.index(sim["scenario"]),
+                            disabled=runner.cfg["mode"] != "simulation")
     use_video = st.checkbox("Mô phỏng bằng video", value=bool(sim.get("use_video")))
     uploaded = st.file_uploader("Hoặc tải video có sẵn lên (mp4/avi/mov/mkv)",
                                 type=["mp4", "avi", "mov", "mkv"])
@@ -89,6 +92,9 @@ with st.sidebar:
         kmh = st.slider("Tốc độ đặt tay (km/h)", 0, 120, 0)
         runner.speed_source.set_speed(kmh)
 
+    lane_choice = st.selectbox("Làn xe đang chạy (1 = trái cùng)", ["Tự động", "1", "2", "3", "4", "5"])
+    runner.set_manual_lane(None if lane_choice == "Tự động" else int(lane_choice))
+
 errors = runner.preflight()
 if errors or st.session_state.preflight_errors:
     for e in set(errors) | set(st.session_state.preflight_errors):
@@ -100,7 +106,8 @@ if not state.signal_ok:
              "Gợi ý: chuyển sang chế độ mô phỏng.")
 
 col1, col2, col3, col4 = st.columns(4)
-col1.metric("Giới hạn hiệu lực", f"{state.limit} km/h" if state.limit else "--")
+col1.metric("Giới hạn hiệu lực", f"{state.limit} km/h" if state.limit else "--",
+            lane_text(state) or None)
 col2.metric("Tốc độ", f"{state.speed:.1f} km/h" if state.speed is not None else "--")
 col3.metric("Mức cảnh báo", f"{LEVEL_COLOR[state.level]} {state.level} — {LEVEL_TEXT[state.level]}")
 col4.metric("Điểm lái xe", f"{state.score}/100")
@@ -170,6 +177,9 @@ def _live_video(video: str, use_video: bool, runner: Runner):
         frame = annotate_frame(r.last_frame, r.last_detection,
                                f"L{stt.level} limit={stt.limit} speed={stt.speed} score={stt.score}",
                                LEVEL_BGR[stt.level])
+        dtr = getattr(r, "_detector", None)
+        draw_lane_overlay(frame, stt, getattr(dtr, "lane_boundaries", None),
+                          getattr(dtr, "lane_center_ratio", 0.5))
         st.image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), width="stretch")
         fps = getattr(r._frame_source, "fps", 25.0) or 25.0
         st.caption(f"Khung {r.last_frame_id} — {video or 'webcam'} — nhịp {fps:.1f} FPS")

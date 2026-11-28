@@ -15,6 +15,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 import tkinter as tk
 import unicodedata
@@ -26,6 +27,7 @@ import cv2
 from PIL import Image, ImageTk
 
 from core.config import load_config
+from core.lane_viz import draw_lane_overlay, lane_text
 from core.prohibition import GROUP_LABEL
 from core.runner import Runner
 from core.sources.manual_speed_source import ManualSpeedSource
@@ -64,11 +66,13 @@ LOG_MAX_LINES = 200
 LOG_DEDUP_S = 2.0
 GAS_KEYS = {"Up", "w", "W"}
 BRAKE_KEYS = {"Down", "s", "S", "space"}
+LANE_KEYS = {str(i): i for i in range(1, 7)}  # phím 1..6 = chọn làn (1 = trái cùng), 0 = tự động
+MAX_LANE_BUTTONS = 5
 
 LEVEL_BGR = {0: (0, 200, 0), 1: (0, 200, 255), 2: (0, 120, 255), 3: (0, 0, 255)}
 LEVEL_TEXT = {0: "Bình thường", 1: "Sắp chạm giới hạn", 2: "Vượt giới hạn", 3: "Vượt nguy hiểm"}
 LEVEL_HEX = {0: C["ok"], 1: C["warn"], 2: C["orange"], 3: C["danger"]}  # [SỬA] màu theo theme tối
-TICK_MS = 30  # nhịp vòng lặp after(); mỗi tick detect tối đa 1 khung nên UI không bị đơ
+TICK_MS = 15  # chu kỳ làm mới khung hình UI (~60Hz); việc đọc/detect chạy ở worker thread riêng
 
 # Bảng alias nhãn model -> key biển (viết tự nhiên, có dấu cũng được; được chuẩn hoá khi nạp)
 SIGN_ALIASES: dict[str, tuple[str, ...]] = {
@@ -480,7 +484,8 @@ class TabletCanvas(tk.Canvas):  # [MỚI] tablet ô tô góc dưới trái
             return C["warn"]
         return C["accent"]
 
-    def render(self, now: float, speed: float, limit, level: int, running: bool, mode: str) -> None:
+    def render(self, now: float, speed: float, limit, level: int, running: bool, mode: str,
+               lane_tag: str = "") -> None:
         p = self._prohib
         if p is not None and now - p[4] > PROHIB_SHOW_S:
             self._prohib = p = None
@@ -491,10 +496,12 @@ class TabletCanvas(tk.Canvas):  # [MỚI] tablet ô tô góc dưới trái
             rem = int((PROHIB_SHOW_S - age) * 10)
         strip_phase = int(now * 3) % 2 if (running and limit and level >= 2) else 0
         clock = time.strftime("%H:%M:%S")
-        sig = (clock, int(round(speed)), limit, level, running, mode, p[4] if p else None, blink, rem, strip_phase)
+        sig = (clock, int(round(speed)), limit, level, running, mode, p[4] if p else None, blink, rem, strip_phase,
+               lane_tag)
         if sig == self._sig:
             return  # không đổi gì -> không vẽ lại (đỡ tốn CPU khi đang detect)
         self._sig = sig
+        self._lane_tag = lane_tag
         self._draw(clock, speed, limit, level, running, mode, p, blink, rem, strip_phase)
 
     def _draw(self, clock, speed, limit, level, running, mode, p, blink, rem, strip_phase) -> None:
@@ -550,7 +557,8 @@ class TabletCanvas(tk.Canvas):  # [MỚI] tablet ô tô góc dưới trái
         else:
             c.create_oval(rx0 + 2, 54, rx0 + 42, 94, outline=C["muted"], width=3)
             c.create_text(rx0 + 22, 74, text="--", font=(FONT, 10, "bold"), fill=C["muted"])
-        c.create_text(rx0 + 50, 64, text="GIỚI HẠN", anchor="w", font=(FONT, 8, "bold"), fill=C["dim"])
+        c.create_text(rx0 + 50, 64, text=getattr(self, "_lane_tag", "") or "GIỚI HẠN", anchor="w",
+                      font=(FONT, 8, "bold"), fill=C["accent"] if getattr(self, "_lane_tag", "") else C["dim"])
         c.create_text(rx0 + 50, 84, text=f"{limit} km/h" if limit else "-- km/h", anchor="w",
                       font=(FONT, 13, "bold"), fill=C["text"] if limit else C["muted"])
         # ô biển cấm vừa phát hiện
@@ -673,6 +681,12 @@ class DesktopApp:
         self._tick_after = None
         self._sim_after = None
         self._sim_last = time.monotonic()
+        self._worker: threading.Thread | None = None
+        self._stop_evt = threading.Event()
+        self._render_lock = threading.Lock()
+        self._pending_render = None
+        self._worker_eof = False
+        self._actual_fps = 0.0
         al = cfg.get("alert", {})
 
         root.title("Speed Sign Assist — Desktop")
@@ -737,6 +751,24 @@ class DesktopApp:
                        fg=C["dim"], bg=C["panel"], activebackground=C["panel"], activeforeground=C["text"],
                        selectcolor=C["field"], highlightthickness=0, bd=0, takefocus=0).grid(
             row=1, column=3, columnspan=2, sticky="w", padx=(8, 14), pady=(4, 10))
+
+        # [MỚI] chọn làn đang chạy cho giới hạn tốc độ theo làn (bảng P.127b)
+        tk.Label(ctrl, text="Làn xe (phím 0-6):", **lab).grid(row=2, column=0, sticky="w",
+                                                              padx=(14, 8), pady=(0, 10))
+        lane_row = tk.Frame(ctrl, bg=C["panel"])
+        lane_row.grid(row=2, column=1, columnspan=4, sticky="w", pady=(0, 10))
+        self.lane_btns: dict[int | None, FlatButton] = {}
+        self.lane_btns[None] = FlatButton(lane_row, "Tự động", lambda: self._set_lane(None), "primary", small=True)
+        self.lane_btns[None].pack(side="left", padx=(0, 6))
+        for i in range(1, MAX_LANE_BUTTONS + 1):
+            b = FlatButton(lane_row, f"Làn {i}", lambda i=i: self._set_lane(i), "ghost", small=True)
+            b.pack(side="left", padx=(0, 6))
+            self.lane_btns[i] = b
+        self.lane_lbl = tk.Label(lane_row, text="Chưa gặp bảng tốc độ theo làn", font=(FONT, 9),
+                                 fg=C["dim"], bg=C["panel"])
+        self.lane_lbl.pack(side="left", padx=(10, 0))
+        self.manual_lane: int | None = None
+        self._prev_lane_key = None
 
         # --- khung chính: trái cố định, phải co giãn ---
         main = tk.Frame(root, bg=C["bg"])
@@ -817,7 +849,28 @@ class DesktopApp:
         if e.keysym in BRAKE_KEYS:
             self._inp["brake_key"] = down
             return "break"
+        if down and e.keysym == "0":
+            self._set_lane(None)
+            return "break"
+        if down and e.keysym in LANE_KEYS:
+            self._set_lane(LANE_KEYS[e.keysym])
+            return "break"
         return None
+
+    def _set_lane(self, lane: int | None) -> None:
+        """Chọn làn tay (1 = trái cùng) hoặc None = tự động theo vạch kẻ đường."""
+        if lane == self.manual_lane:
+            return
+        self.manual_lane = lane
+        for k, b in self.lane_btns.items():
+            kind = "primary" if k == lane else "ghost"
+            bg, hover, fg = BTN_STYLES[kind]
+            b._bg, b._hover = bg, hover
+            b.config(bg=bg, fg=fg, activebackground=hover)
+        if self.runner is not None:
+            self.runner.set_manual_lane(lane)
+        self.log.add("Chọn làn: tự động (theo vạch kẻ đường)" if lane is None
+                     else f"Chọn làn tay: làn {lane} (tính từ trái)", "info")
 
     def _on_pedal_mouse(self, kind: str, down: bool) -> None:
         self._inp[f"{kind}_mouse"] = down
@@ -874,8 +927,12 @@ class DesktopApp:
         self.pedal_brake.animate(brake, dt)
         self.pedal_gas.animate(gas, dt)
         st = self._last_state
+        lane_tag = ""
+        if st is not None and getattr(st, "lane_limits", None):
+            n = len(st.lane_limits)
+            lane_tag = f"LÀN {st.ego_lane}/{n}" if st.ego_lane else f"THEO LÀN ({n})"
         self.tablet.render(now, v, st.limit if st else None, st.level if (st and self.running) else 0,
-                           self.running, self.sim.mode)
+                           self.running, self.sim.mode, lane_tag)
         clock = time.strftime("%H:%M:%S")
         if self.clock_lbl.cget("text") != clock:
             self.clock_lbl.config(text=clock)
@@ -897,18 +954,29 @@ class DesktopApp:
         if p:
             self.src_var.set(p)
 
-    def start(self) -> None:
-        if self.running:
-            return
-        if self._tick_after is not None:  # [SỬA] huỷ chuỗi tick cũ, đóng runner cũ (giải phóng webcam)
-            self.root.after_cancel(self._tick_after)
+    def _stop_worker(self) -> None:
+        self.running = False
+        self._stop_evt.set()
+        if self._tick_after is not None:
+            try:
+                self.root.after_cancel(self._tick_after)
+            except tk.TclError:
+                pass
             self._tick_after = None
+        if self._worker is not None and self._worker.is_alive():
+            self._worker.join(timeout=2.0)
+        self._worker = None
         if self.runner is not None:
             try:
                 self.runner.close()
             except Exception:
                 pass
             self.runner = None
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self._stop_worker()
         src = self.src_var.get().strip()
         cfg = dict(self.cfg)
         cfg["mode"] = "simulation"
@@ -928,7 +996,14 @@ class DesktopApp:
             self.runner.close()
             self.runner = None
             return
+        self.runner.set_manual_lane(self.manual_lane)
+        self._prev_lane_key = None
         self.running = True
+        self._stop_evt.clear()
+        self._worker_eof = False
+        self._actual_fps = 0.0
+        with self._render_lock:
+            self._pending_render = None
         self.t0 = time.monotonic()
         self._prohib_idx = 0
         self._last_state = None
@@ -936,35 +1011,72 @@ class DesktopApp:
         self.log.clear()
         self.log.add(f"Bắt đầu chạy — nguồn: {src or 'webcam'}", "info")
         self._set_running_ui(True)
+        self._worker = threading.Thread(target=self._worker_loop, daemon=True)
+        self._worker.start()
         self._tick_after = self.root.after(TICK_MS, self._tick)
 
     def stop(self) -> None:
-        self.running = False
+        self._stop_worker()
         self._set_running_ui(False)
         self.log.add("Đã dừng.", "info")
+
+    def _worker_loop(self) -> None:
+        r = self.runner
+        if r is None:
+            return
+        src = r._frame_source
+        is_live = getattr(src, "is_live", False)
+        fps = getattr(src, "fps", 25.0) or 25.0
+        last_ts = time.monotonic()
+        ema_fps = 0.0
+        while not self._stop_evt.is_set():
+            if not is_live:
+                # Chỉ bỏ khung khi phát file video để playback bám kịp thời gian thực;
+                # không làm với webcam vì VideoSource.read() đã lấy khung mới nhất.
+                target = int((time.monotonic() - self.t0) * fps)
+                cur = r.last_frame_id if r.last_frame_id is not None else -1
+                if target < cur:
+                    time.sleep(min(0.02, (cur - target) / fps))
+                else:
+                    for _ in range(max(target - cur - 1, 0)):
+                        if self._stop_evt.is_set() or src.read() is None:
+                            with self._render_lock:
+                                self._worker_eof = True
+                            return
+            if self._stop_evt.is_set():
+                return
+            st = r.step()
+            if st is None:
+                with self._render_lock:
+                    self._worker_eof = True
+                return
+            now = time.monotonic()
+            dt = max(now - last_ts, 1e-6)
+            last_ts = now
+            inst_fps = 1.0 / dt
+            ema_fps = inst_fps if ema_fps == 0.0 else (0.85 * ema_fps + 0.15 * inst_fps)
+            with self._render_lock:
+                self._pending_render = (r.last_frame, r.last_detection, r.last_frame_id, st, ema_fps)
 
     def _tick(self) -> None:
         self._tick_after = None
         if not self.running or self.runner is None:
             return
-        r = self.runner
-        src = r._frame_source
-        fps = getattr(src, "fps", 25.0) or 25.0
-        target = int((time.monotonic() - self.t0) * fps)
-        cur = r.last_frame_id if r.last_frame_id is not None else -1
-        # detect chậm hơn nhịp video: đọc bỏ khung cũ (không detect) để playback bám kịp real-time
-        for _ in range(max(target - cur - 1, 0)):
-            if src.read() is None:
-                self._finish()
-                return
-        if r.step() is None:
+        with self._render_lock:
+            item = self._pending_render
+            self._pending_render = None
+            eof = self._worker_eof
+        if item is not None:
+            frame, det, frame_id, st, actual_fps = item
+            self._actual_fps = actual_fps
+            self._render_item(frame, det, frame_id, st, actual_fps)
+        if eof:
             self._finish()
             return
-        self._render()
         self._tick_after = self.root.after(TICK_MS, self._tick)
 
     def _finish(self) -> None:
-        self.running = False
+        self._stop_worker()
         self._set_running_ui(False)
         self.status.config(text="Đã hết nguồn video — đổi nguồn rồi bấm ▶ Chạy để chạy lại.")
         self.log.add("Đã hết nguồn video.", "info")
@@ -980,27 +1092,61 @@ class DesktopApp:
 
     def _render(self) -> None:
         r = self.runner
-        if r.last_frame is None or r.last_detection is None:
+        if r is None or r.last_frame is None or r.last_detection is None:
             return
         st = r._engine.state()
+        self._render_item(r.last_frame, r.last_detection, r.last_frame_id, st, self._actual_fps)
+
+    def _render_item(self, raw_frame, det, frame_id, st, actual_fps: float) -> None:
+        r = self.runner
+        if r is None or raw_frame is None or det is None:
+            return
         self._last_state = st  # [SỬA] tablet đọc limit/level từ đây
-        frame = annotate_frame(r.last_frame, r.last_detection,
+        frame = annotate_frame(raw_frame, det,
                                f"L{st.level} limit={st.limit} speed={st.speed} score={st.score}",
                                LEVEL_BGR[st.level])
+        dtr = getattr(r, "_detector", None)
+        draw_lane_overlay(frame, st, getattr(dtr, "lane_boundaries", None),
+                          getattr(dtr, "lane_center_ratio", 0.5))
         frame = self._fit_frame(frame)
         self._img = ImageTk.PhotoImage(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
         self.video_label.config(image=self._img, text="")
-        fps = getattr(r._frame_source, "fps", 25.0) or 25.0
+        fps = actual_fps or getattr(r._frame_source, "fps", 25.0) or 25.0
         # [SỬA] thẻ mới có chuyển màu
-        self.m_limit.set(f"{st.limit} km/h" if st.limit else "--", accent=C["accent"] if st.limit else C["muted"])
+        lim_txt = f"{st.limit} km/h" if st.limit else "--"
+        if st.lane_limits and st.ego_lane:
+            lim_txt += f"  • làn {st.ego_lane}/{len(st.lane_limits)}"
+        elif st.lane_limits:
+            lim_txt += "  • chưa rõ làn"
+        self.m_limit.set(lim_txt, accent=C["accent"] if st.limit else C["muted"])
+        ltxt = lane_text(st) or "Chưa gặp bảng tốc độ theo làn"
+        if self.lane_lbl.cget("text") != ltxt:
+            self.lane_lbl.config(text=ltxt, fg=C["accent"] if st.lane_limits else C["dim"])
         self.m_level.set(f"{st.level} — {LEVEL_TEXT[st.level]}", accent=LEVEL_HEX[st.level], fg=LEVEL_HEX[st.level])
         self.m_score.set(f"{st.score}/100", accent=self._score_color(st.score))
         speed_txt = f"{st.speed:.0f} km/h" if st.speed is not None else "--"
-        self.status.config(text=f"Tốc độ {speed_txt} — khung {r.last_frame_id} ({fps:.0f} FPS)")
+        self.status.config(text=f"Tốc độ {speed_txt} — khung {frame_id} ({fps:.1f} FPS)")
         self._log_state_changes(st)
         self._notify_prohibitions(r)
 
     def _log_state_changes(self, st) -> None:  # [MỚI]
+        lane_key = (tuple(st.lane_limits), st.ego_lane) if st.lane_limits else None
+        if lane_key != self._prev_lane_key:
+            if lane_key is not None:
+                prev_board = self._prev_lane_key[0] if self._prev_lane_key else None
+                board = " | ".join(str(v) for v in st.lane_limits)
+                if lane_key[0] != prev_board:
+                    self.log.add(f"Bảng tốc độ theo làn: {board} km/h (trái → phải)", "info")
+                if st.ego_lane:
+                    self.log.add(f"Đang ở làn {st.ego_lane}/{len(st.lane_limits)} — giới hạn {st.limit} km/h",
+                                 "info")
+                else:
+                    self.log.add(f"Chưa xác định được làn — áp giới hạn an toàn {st.limit} km/h "
+                                 "(bấm phím 1-6 để chọn làn)", "warn")
+            elif self._prev_lane_key is not None:
+                self.log.add("Hết bảng tốc độ theo làn — dùng biển giới hạn chung", "info")
+            self._prev_lane_key = lane_key
+            self._prev_limit = st.limit
         if st.limit and st.limit != self._prev_limit:
             self.log.add(f"Giới hạn tốc độ mới: {st.limit} km/h", "info")
         self._prev_limit = st.limit
@@ -1029,15 +1175,13 @@ class DesktopApp:
 
     def _on_close(self) -> None:
         self._closing = True
-        self.running = False
-        for aid in (self._tick_after, self._sim_after):
-            if aid is not None:
-                try:
-                    self.root.after_cancel(aid)
-                except tk.TclError:
-                    pass
-        if self.runner is not None:
-            self.runner.close()
+        if self._sim_after is not None:
+            try:
+                self.root.after_cancel(self._sim_after)
+            except tk.TclError:
+                pass
+            self._sim_after = None
+        self._stop_worker()
         self.root.destroy()
 
 

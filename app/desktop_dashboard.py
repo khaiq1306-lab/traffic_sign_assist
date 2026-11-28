@@ -19,6 +19,7 @@ import cv2
 from core.config import load_config
 from core.detector import Detector
 from core.engine import Engine
+from core.lane_viz import draw_lane_overlay, lane_text
 from core.messages import SpeedMsg
 from core.sources.scenario_source import ScenarioSource
 
@@ -43,6 +44,7 @@ class DesktopDashboard:
         self.scenario_path: str = "scenarios/demo_basic.json"
         self.is_processing = False
         self.should_stop = False
+        self.engine: Engine | None = None
 
         self._build_ui()
 
@@ -79,9 +81,17 @@ class DesktopDashboard:
         self.var_speed = tk.StringVar(value="Tốc độ: --")
         self.var_level = tk.StringVar(value="Mức: 0")
         self.var_score = tk.StringVar(value="Điểm: 100")
+        self.var_lane = tk.StringVar(value="Theo làn: --")
 
-        for var in (self.var_limit, self.var_speed, self.var_level, self.var_score):
-            ttk.Label(info, textvariable=var).pack(anchor=tk.W)
+        for var in (self.var_limit, self.var_speed, self.var_level, self.var_score, self.var_lane):
+            ttk.Label(info, textvariable=var, wraplength=220).pack(anchor=tk.W)
+
+        ttk.Label(ctrl, text="Làn xe đang chạy (1 = trái cùng):").pack(pady=(10, 0))
+        self.lane_var = tk.StringVar(value="Tự động")
+        lane_cb = ttk.Combobox(ctrl, textvariable=self.lane_var, state="readonly",
+                               values=["Tự động", "1", "2", "3", "4", "5"])
+        lane_cb.pack(pady=5)
+        lane_cb.bind("<<ComboboxSelected>>", self._on_lane_change)
 
         # Màn hình video phải
         main = ttk.Frame(self.root, padding=10)
@@ -123,15 +133,10 @@ class DesktopDashboard:
 
     def _run_video(self):
         try:
-            det_cfg = self.cfg["detector"]
-            detector = Detector(
-                det_cfg["weights"],
-                det_cfg["conf"],
-                det_cfg["classes"],
-                imgsz=det_cfg.get("imgsz", 960),
-                speed_classifier_path=det_cfg.get("speed_classifier", "training/runs/speed_classifier.pt"),
-            )
+            detector = Detector.from_config(self.cfg)
             engine = Engine(self.cfg, trip_id="desktop", db_path=":memory:")
+            self.engine = engine
+            engine.set_manual_lane(self._manual_lane())
 
             speed_events = []
             if self.scenario_path and os.path.exists(self.scenario_path):
@@ -191,9 +196,10 @@ class DesktopDashboard:
                 cv2.rectangle(frame, (0, 0), (W, 35), col, -1)
                 cv2.putText(frame, f"L{level} limit={limit} speed={speed_val} score={score}",
                             (6, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                draw_lane_overlay(frame, st, detector.lane_boundaries, detector.lane_center_ratio)
 
                 # Cập nhật UI an toàn (chạy trên luồng chính qua after)
-                self.root.after(0, self._update_labels, limit, speed_val, level, score)
+                self.root.after(0, self._update_labels, limit, speed_val, level, score, lane_text(st))
 
                 vw.write(frame)
                 frame_id += 1
@@ -230,11 +236,20 @@ class DesktopDashboard:
         self.canvas.create_image(canvas_w // 2, canvas_h // 2, image=img, anchor=tk.CENTER)
         self.canvas.image = img  # giữ tham chiếu
 
-    def _update_labels(self, limit, speed, level, score):
+    def _update_labels(self, limit, speed, level, score, lane=""):
         self.var_limit.set(f"Giới hạn: {limit if limit is not None else '--'}")
         self.var_speed.set(f"Tốc độ: {speed if speed is not None else '--'}")
         self.var_level.set(f"Mức: {level}")
         self.var_score.set(f"Điểm: {score}")
+        self.var_lane.set(f"Theo làn: {lane}" if lane else "Theo làn: --")
+
+    def _manual_lane(self) -> int | None:
+        v = self.lane_var.get()
+        return None if v == "Tự động" else int(v)
+
+    def _on_lane_change(self, _e=None):
+        if self.engine is not None:
+            self.engine.set_manual_lane(self._manual_lane())
 
     def _finished(self, score, violations, out_path):
         self.is_processing = False

@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.config import load_config
 from core.detector import Detector
 from core.engine import Engine
+from core.lane_viz import draw_lane_overlay
 from core.messages import SpeedMsg
 from core.sources.scenario_source import ScenarioSource
 
@@ -36,14 +37,7 @@ def process_video_file(video: str, scenario: str, out: str | None, report: str |
     """Xử lý cả video một lượt; trả về summary dict (cũng được dashboard dùng lại)."""
     import cv2
 
-    det_cfg = cfg["detector"]
-    detector = Detector(
-        det_cfg["weights"],
-        det_cfg["conf"],
-        det_cfg["classes"],
-        imgsz=det_cfg.get("imgsz", 960),
-        speed_classifier_path=det_cfg.get("speed_classifier", "training/runs/speed_classifier.pt"),
-    )
+    detector = Detector.from_config(cfg)
     engine = Engine(cfg, trip_id="video-" + os.path.splitext(os.path.basename(video))[0],
                     db_path=":memory:")
 
@@ -89,6 +83,8 @@ def process_video_file(video: str, scenario: str, out: str | None, report: str |
         st = engine.state()
         rows.append({"frame": frame_id, "ts": round(ts, 3), "limit": st.limit,
                      "speed": last_speed, "level": st.level, "score": st.score,
+                     "lane_limits": "|".join(map(str, st.lane_limits)) if st.lane_limits else "",
+                     "ego_lane": st.ego_lane, "lane_source": st.lane_source,
                      "n_det": len(msg.detections),
                      "dets": ";".join(f"{d.cls}@{d.conf:.2f}" for d in msg.detections)})
         # vẽ overlay
@@ -100,6 +96,7 @@ def process_video_file(video: str, scenario: str, out: str | None, report: str |
         cv2.rectangle(frame, (0, 0), (W, 28), LEVEL_COLOR[st.level], -1)
         cv2.putText(frame, f"L{st.level} limit={st.limit} speed={last_speed} score={st.score}",
                     (6, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
+        draw_lane_overlay(frame, st, detector.lane_boundaries, detector.lane_center_ratio)
         vw.write(frame)
         frame_id += 1
     cap.release()

@@ -62,14 +62,7 @@ class Runner:
                     from core.sources.video_source import VideoSource
                     self._frame_source = VideoSource(sim.get("video") or 0)
                 from core.detector import Detector
-                d = self.cfg["detector"]
-                self._detector = Detector(
-                    d["weights"],
-                    d["conf"],
-                    d["classes"],
-                    imgsz=d.get("imgsz", 960),
-                    speed_classifier_path=d.get("speed_classifier", "training/runs/speed_classifier.pt"),
-                )
+                self._detector = Detector.from_config(self.cfg)
                 if self._speed_source is None:
                     self._speed_source = ScenarioSource(sim["scenario"])
             else:
@@ -82,14 +75,7 @@ class Runner:
                 from core.sources.esp32cam_source import Esp32CamSource
                 self._frame_source = Esp32CamSource(self.cfg["real"]["camera_url"])
             from core.detector import Detector
-            d = self.cfg["detector"]
-            self._detector = Detector(
-                d["weights"],
-                d["conf"],
-                d["classes"],
-                imgsz=d.get("imgsz", 960),
-                speed_classifier_path=d.get("speed_classifier", "training/runs/speed_classifier.pt"),
-            )
+            self._detector = Detector.from_config(self.cfg)
             if self._speed_source is None or not self._alert_sinks:
                 from core.sources.serial_link import SerialLink
                 r = self.cfg["real"]
@@ -103,6 +89,10 @@ class Runner:
     @property
     def speed_source(self):
         return self._speed_source
+
+    def set_manual_lane(self, lane: int | None) -> None:
+        """Người lái chọn làn đang chạy (1 = trái cùng); None = tự động từ vạch kẻ đường."""
+        self._engine.set_manual_lane(lane)
 
     def preflight(self) -> list[str]:
         """Trả danh sách lỗi (rỗng nếu ổn). Chế độ real kiểm tra camera + serial và gợi ý

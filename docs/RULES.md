@@ -57,7 +57,24 @@ kẹp trong [0, 100], làm tròn int; `max_speed − limit` không bao giờ âm
 - Chỉ báo **một lần cho mỗi lần xuất hiện**; khi biển biến mất khỏi khung thì reset, lần sau thấy lại sẽ báo lại (mỗi lần tài xế tới gần biển ở đường mới).
 - `EngineState.prohibition` giữ cảnh báo mới nhất trong `prohibition_ttl_s` giây (quá hạn thì `tick` xóa khỏi state); `Runner.prohibitions` lưu toàn bộ chuỗi cảnh báo của chuyến và gửi ra các alert sink (firmware ESP32 bỏ qua mọi dòng `type != "alert"`).
 
-## 7. Tham số trong `config.yaml`
+## 7. Giới hạn tốc độ theo làn đường (`lane_speed.py`, `lane_estimator.py`)
+
+Khi đường có bảng phân làn giới hạn tốc độ (P.127b / P.127c — tốc độ tối đa trên từng làn):
+
+1. **Gom bảng phân làn (`find_lane_boards`)**:
+   - Nếu model phát hiện lớp bảng riêng (`P.127b`, `P.127c`, `lane_speed_board`), gom các biển `P.127*` nằm trong bbox bảng (bảng nhiều hàng thì lấy hàng trên cùng).
+   - Hoặc tự động gom các biển `P.127*` xuất hiện trong cùng khung thỏa: tâm lệch dọc `≤ y_tol * H_tb`, tỉ lệ kích thước `≥ size_tol`, khoảng hở ngang `≤ gap_ratio * W_tb` (từ `min_lanes` đến `max_lanes` biển). Sắp thứ tự trái → phải tương ứng làn `1..N`.
+   - Khi `lane.expand_board: true`, `Detector` quét thêm dải ngang quanh biển `P.127*` để bắt các vòng tròn đỏ cùng cỡ mà YOLO bỏ sót rồi phân loại số bằng `SpeedSignClassifier` (Stage-2).
+2. **Ổn định bảng (`LaneBoardMemory`)**:
+   - Bỏ phiếu cửa sổ trượt (`window_size` khung, chịu hụt `max_gap` khung); chỉ chốt khi bộ giới hạn `(v_1, ..., v_N)` đạt `≥ stable_frames` khung.
+   - Bảng con bị che khuất ở mép khung hình (dãy con liên tiếp của bảng đang hiệu lực) không ghi đè bảng đầy đủ.
+   - Trong `board_hold_s` giây sau khi thấy bảng, nếu 1 ô lẻ của bảng còn sót lại trong khung thì không bị coi là biển đơn mới.
+   - Khi gặp biển giới hạn đơn mới (giá trị khác hoặc sau `board_hold_s`) hoặc `end_speed_limit` ổn định → thoát chế độ theo làn, chuyển về giới hạn chung.
+3. **Xác định làn xe & chọn giới hạn (`LaneEstimator`, `EgoLaneTracker`, `resolve_lane_limit`)**:
+   - `LaneEstimator` lọc vạch kẻ đường trắng/vàng ở nửa dưới khung hình (`roi_top`), ngoại suy xuống đáy ảnh để đếm số vạch bên trái (`ego_from_left`) và bên phải (`ego_from_right`) tâm xe, rồi làm mượt qua `EgoLaneTracker` (bỏ phiếu đa số trong cửa sổ `tracker.window` khung).
+   - Ưu tiên: làn do tài xế chọn tay (`manual`, phím `1–6` trên Desktop App, `0` = tự động) → làn tự động (`auto`, nếu `ego_from_left` và `ego_from_right` mâu thuẫn thì lấy làn có giới hạn thấp hơn để an toàn) → chính sách dự phòng khi chưa rõ làn (`unknown_lane_policy`: `min` / `max` / `none`).
+
+## 8. Tham số trong `config.yaml`
 
 | Khóa | Ý nghĩa | Mặc định |
 | --- | --- | --- |

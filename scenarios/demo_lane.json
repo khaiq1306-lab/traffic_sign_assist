@@ -1,0 +1,27 @@
+{
+  "name": "demo_lane — giới hạn tốc độ theo làn (bảng P.127b 80|60|50)",
+  "events": [
+    {"t": 0.0, "type": "speed", "kmh": 45},
+    {"t": 1.0, "type": "lane_board", "limits": [80, 60, 50], "frames": 5},
+    {"t": 1.8, "type": "speed", "kmh": 55},
+    {"t": 2.0, "type": "lane", "ego": 3, "count": 3, "frames": 6},
+    {"t": 2.8, "type": "speed", "kmh": 40},
+    {"t": 3.0, "type": "speed", "kmh": 70},
+    {"t": 4.0, "type": "lane", "ego": 1, "count": 3, "frames": 7},
+    {"t": 4.9, "type": "speed", "kmh": 75},
+    {"t": 5.5, "type": "speed", "kmh": 85},
+    {"t": 6.0, "type": "speed", "kmh": 70},
+    {"t": 8.0, "type": "sign", "cls": "P.127*60", "frames": 5},
+    {"t": 8.8, "type": "speed", "kmh": 75}
+  ],
+  "expect": [
+    {"t": 0.0, "level": 0},
+    {"t": 1.8, "level": 2},
+    {"t": 2.8, "level": 0},
+    {"t": 3.0, "level": 3},
+    {"t": 4.9, "level": 1},
+    {"t": 5.5, "level": 2},
+    {"t": 6.0, "level": 0},
+    {"t": 8.8, "level": 3}
+  ]
+}
