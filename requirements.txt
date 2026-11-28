@@ -5,6 +5,7 @@ pyserial
 ultralytics
 streamlit
 pytest
+edge-tts
 # Nếu có GPU NVIDIA: cài bản torch CUDA để detect chạy trên GPU (nhanh ~10x so với CPU):
 #   .venv\Scripts\pip install --force-reinstall --no-deps torch torchvision --index-url https://download.pytorch.org/whl/cu132
 # (đổi cu132 theo version CUDA của driver; xem các bản khác tại https://download.pytorch.org/whl/)

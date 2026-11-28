@@ -92,3 +92,14 @@ def test_prohibition_cua_so_truot_hut_1_khung():
     assert m.update(msg("P.123a", conf=0.8, ts=0.7)) is None
     assert m.update(msg("P.123a", conf=0.8, ts=0.8)) is not None
 
+
+def test_nhieu_bien_cam_cung_khung_khong_de_mat_nhau():
+    """Khi 2 biển cấm xuất hiện đồng thời trong chế độ cửa sổ trượt, cả 2 đều được phát hiện."""
+    m = ProhibitionMonitor(stable_frames=3, conf_threshold=0.45, window_size=5, max_gap=1)
+    both = DetectionMsg(ts=0.0, frame_id=0, detections=[det("P.123a", 0.92), det("P.130", 0.78)])
+    assert m.update_all(both) == []
+    assert m.update_all(both) == []
+    pms = m.update_all(both)
+    assert [p.cls for p in pms] == ["P.123a", "P.130"]
+
+

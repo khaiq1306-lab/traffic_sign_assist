@@ -23,6 +23,7 @@ from core.config import load_config
 from core.lane_viz import draw_lane_overlay, lane_text
 from core.prohibition import GROUP_LABEL
 from core.runner import Runner
+from core.voice_alert import VoiceNotifier
 
 LEVEL_COLOR = {0: "🟢", 1: "🟡", 2: "🟠", 3: "🔴"}
 LEVEL_TEXT = {0: "Bình thường", 1: "Sắp chạm giới hạn", 2: "Vượt giới hạn", 3: "Vượt nguy hiểm"}
@@ -38,6 +39,7 @@ if os.environ.get("SSA_MODE"):
 if "runner" not in st.session_state:
     runner = Runner(cfg, trip_id=f"trip-{int(time.time())}")
     st.session_state.runner = runner
+    st.session_state.voice = VoiceNotifier(cfg)
     st.session_state.preflight_errors = runner.preflight()
     st.session_state.hist = []
     st.session_state.last_frame = None
@@ -94,6 +96,8 @@ with st.sidebar:
 
     lane_choice = st.selectbox("Làn xe đang chạy (1 = trái cùng)", ["Tự động", "1", "2", "3", "4", "5"])
     runner.set_manual_lane(None if lane_choice == "Tự động" else int(lane_choice))
+    voice_on = st.checkbox("🔊 Thông báo giọng nói", value=st.session_state.voice.enabled)
+    st.session_state.voice.set_enabled(voice_on)
 
 errors = runner.preflight()
 if errors or st.session_state.preflight_errors:
@@ -174,6 +178,8 @@ def _live_video(video: str, use_video: bool, runner: Runner):
     if (live["active"] or live["done"]) and getattr(r, "last_frame", None) is not None:
         from scripts.realtime_demo import annotate_frame  # cùng cách vẽ với realtime_demo.py
         stt = r._engine.state()
+        if live["active"]:
+            st.session_state.voice.update(stt)
         frame = annotate_frame(r.last_frame, r.last_detection,
                                f"L{stt.level} limit={stt.limit} speed={stt.speed} score={stt.score}",
                                LEVEL_BGR[stt.level])

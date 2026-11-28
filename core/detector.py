@@ -27,7 +27,7 @@ class Detector:
         iou_threshold: float = 0.5,
         agnostic_nms: bool = True,
         speed_classifier_path: str | None = "training/runs/speed_classifier.pt",
-        speed_classifier_min_prob: float = 0.55,
+        speed_classifier_min_prob: float = 0.65,
         lane_estimator: dict | None = None,
         expand_lane_board: bool = False,
     ):
@@ -105,8 +105,9 @@ class Detector:
             d["classes"],
             imgsz=d.get("imgsz", 960),
             speed_classifier_path=d.get("speed_classifier", "training/runs/speed_classifier.pt"),
+            speed_classifier_min_prob=float(d.get("speed_classifier_min_prob", 0.65)),
             lane_estimator=(lane.get("estimator") if lane_on else None),
-            expand_lane_board=lane_on and lane.get("expand_board", True),
+            expand_lane_board=lane_on and lane.get("expand_board", False),
         )
 
     def _expand_lane_board(self, frame, dets: list[Detection]) -> list[Detection]:
@@ -174,20 +175,18 @@ class Detector:
             x1, y1, x2, y2 = (int(v) for v in box.xyxy[0].tolist())
             bbox = (x1, y1, x2, y2)
 
-            # Nếu là biển giới hạn tốc độ P.127* và có Stage-2 Classifier -> xác minh/sửa chữ số từ crop gốc
+            # Nếu là biển giới hạn tốc độ P.127* và có Stage-2 Classifier -> xác minh/sửa chữ số từ crop gốc.
             if speed_value is not None and self._speed_cls is not None:
                 refined = self._speed_cls.classify_crop(frame, bbox)
                 if refined is not None:
                     ref_name, ref_speed, ref_prob = refined
-                    if ref_name == name:
-                        # Stage-1 và Stage-2 đồng thuận -> tăng độ tin cậy cho các biển ở xa
-                        conf = max(conf, 0.4 * conf + 0.6 * ref_prob)
-                    elif ref_prob >= self._speed_cls.min_prob:
-                        # Stage-2 đọc rõ chữ số trên ảnh crop gốc -> sửa nhãn bị YOLO đọc nhầm
+                    if ref_name == name and ref_prob >= self._speed_cls.min_prob:
+                        # Stage-1 và Stage-2 đồng thuận -> hỗ trợ đẩy nhẹ conf cho biển ở xa
+                        conf = max(conf, 0.55 * conf + 0.45 * ref_prob)
+                    elif ref_name != name and ref_prob >= self._speed_cls.min_prob:
+                        # Stage-2 đọc rõ chữ số khác -> sửa nhãn số
                         name = ref_name
                         speed_value = ref_speed
-                        if ref_prob >= 0.70:
-                            conf = max(conf, 0.45 * conf + 0.55 * ref_prob)
 
             dets.append(Detection(cls=name, speed_value=speed_value,
                                   conf=round(conf, 4), bbox=bbox))

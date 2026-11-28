@@ -93,16 +93,74 @@ class ProhibitionMonitor:
         self._streak = 0
         self._emitted: set[str] = set()  # đã báo trong lần xuất hiện hiện tại
         eff_win = window_size if (window_size and window_size > stable_frames) else (stable_frames + max_gap)
-        self._history: deque[tuple[str, float] | None] = deque(maxlen=max(1, eff_win))
+        self._history: deque[list[tuple[str, float]] | None] = deque(maxlen=max(1, eff_win))
         self._missing_streak = 0
+        self._ready_queue: deque[ProhibitionMsg] = deque()
+
+    def _step_sliding(self, msg: DetectionMsg) -> list[ProhibitionMsg]:
+        """Cập nhật cửa sổ trượt với MỌI biển cấm trong khung (để nhiều biển cấm xuất hiện cùng lúc
+        không đè mất nhau); trả danh sách các ProhibitionMsg vừa đạt ngưỡng ổn định ở khung này."""
+        cands = [d for d in msg.detections
+                 if d.conf >= self.conf_threshold and classify(d.cls) is not None]
+        if not cands:
+            self._missing_streak += 1
+            self._history.append(None)
+            if self._missing_streak > self.max_gap:
+                self._history.clear()
+                self._emitted.clear()
+                self._candidate = None
+                self._streak = 0
+            return []
+
+        self._missing_streak = 0
+        # Mỗi lớp biển cấm trong khung lấy bbox có trọng số cao nhất
+        by_cls: dict[str, float] = {}
+        for d in cands:
+            w = _det_weight(d)
+            if w > by_cls.get(d.cls, -1.0):
+                by_cls[d.cls] = w
+        self._history.append(list(by_cls.items()))
+
+        counts: dict[str, int] = {}
+        weights: dict[str, float] = {}
+        for frame_items in self._history:
+            if frame_items is not None:
+                for c, cw in frame_items:
+                    counts[c] = counts.get(c, 0) + 1
+                    weights[c] = weights.get(c, 0.0) + cw
+
+        # Lớp nào đã biến mất hoàn toàn khỏi cửa sổ trượt thì cho phép báo lại nếu gặp lần sau
+        self._emitted.intersection_update(counts.keys())
+
+        qualifying = [
+            (counts[c], weights[c], c)
+            for c in counts
+            if counts[c] >= self.stable_frames and c not in self._emitted
+        ]
+        qualifying.sort(reverse=True)
+        out: list[ProhibitionMsg] = []
+        for _, _, winner_cls in qualifying:
+            self._emitted.add(winner_cls)
+            group, text = classify(winner_cls)
+            out.append(ProhibitionMsg(ts=msg.ts, cls=winner_cls, group=group, text=text))
+        return out
+
+    def update_all(self, msg: DetectionMsg) -> list[ProhibitionMsg]:
+        """Trả tất cả ProhibitionMsg mới đủ ổn định ở khung này (hỗ trợ nhiều biển cấm cùng lúc)."""
+        if self.window_size is None and self.max_gap <= 0:
+            pm = self.update(msg)
+            return [pm] if pm is not None else []
+        out = list(self._ready_queue)
+        self._ready_queue.clear()
+        out.extend(self._step_sliding(msg))
+        return out
 
     def update(self, msg: DetectionMsg) -> ProhibitionMsg | None:
         """Cập nhật theo một khung; trả ProhibitionMsg khi một biển cấm đủ ổn định và chưa báo lần này."""
-        cands = [d for d in msg.detections
-                 if d.conf >= self.conf_threshold and classify(d.cls) is not None]
-        best = max(cands, key=_det_weight, default=None)
-
         if self.window_size is None and self.max_gap <= 0:
+            cands = [d for d in msg.detections
+                     if d.conf >= self.conf_threshold and classify(d.cls) is not None]
+            best = max(cands, key=_det_weight, default=None)
             if best is None:
                 self._candidate = None
                 self._streak = 0
@@ -119,37 +177,7 @@ class ProhibitionMonitor:
                 return ProhibitionMsg(ts=msg.ts, cls=best.cls, group=group, text=text)
             return None
 
-        # Chế độ cửa sổ trượt (Sliding Window Voting + Gap Tolerance)
-        if best is None:
-            self._missing_streak += 1
-            self._history.append(None)
-            if self._missing_streak > self.max_gap:
-                self._history.clear()
-                self._emitted.clear()
-                self._candidate = None
-                self._streak = 0
-            return None
-
-        self._missing_streak = 0
-        self._history.append((best.cls, _det_weight(best)))
-
-        counts: dict[str, int] = {}
-        weights: dict[str, float] = {}
-        for item in self._history:
-            if item is not None:
-                c, cw = item
-                counts[c] = counts.get(c, 0) + 1
-                weights[c] = weights.get(c, 0.0) + cw
-
-        qualifying = [
-            (counts[c], weights[c], c)
-            for c in counts
-            if counts[c] >= self.stable_frames and c not in self._emitted
-        ]
-        if qualifying:
-            qualifying.sort(reverse=True)
-            winner_cls = qualifying[0][2]
-            self._emitted.add(winner_cls)
-            group, text = classify(winner_cls)
-            return ProhibitionMsg(ts=msg.ts, cls=winner_cls, group=group, text=text)
-        return None
+        # Chế độ cửa sổ trượt
+        new_pms = self._step_sliding(msg)
+        self._ready_queue.extend(new_pms)
+        return self._ready_queue.popleft() if self._ready_queue else None

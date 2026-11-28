@@ -157,11 +157,11 @@ class Engine:
                 # biển đơn mới / biển hết giới hạn -> thoát chế độ theo làn
                 self._lane_limits = None
                 self._board_mem.clear()
-        pm = self._prohibition.update(msg)
-        if pm is None:
+        pms = self._prohibition.update_all(msg)
+        if not pms:
             return []
-        self._last_prohibition = pm
-        return [pm]
+        self._last_prohibition = pms[-1]
+        return pms
 
     def on_speed(self, msg: SpeedMsg) -> AlertMsg:
         self._last_speed_ts = msg.ts

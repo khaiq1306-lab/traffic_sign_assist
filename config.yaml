@@ -1,8 +1,8 @@
 mode: simulation            # simulation | real
 simulation: {use_video: false, scenario: scenarios/demo_basic.json, video: ""}
 real: {camera_url: "http://192.168.4.1:81/stream", serial_port: "COM3", baud: 115200}
-detector: {weights: training/runs/best.pt, conf: 0.25, imgsz: 960, classes: data/classes.yaml, speed_classifier: training/runs/speed_classifier.pt}  # imgsz=960 + conf=0.25 tăng recall biển nhỏ; Stage-2 speed_classifier đọc chính xác số tốc độ từ ảnh crop gốc
-limit_memory: {stable_frames: 3, conf: 0.45, window_size: 5, max_gap: 1}  # cửa sổ trượt 5 khung (cho phép hụt/rung 1 khung) + trọng số diện tích bbox
+detector: {weights: training/runs/best.pt, conf: 0.35, imgsz: 960, classes: data/classes.yaml, speed_classifier: training/runs/speed_classifier.pt, speed_classifier_min_prob: 0.65}  # conf=0.35 cân bằng độ nhạy & lọc nhiễu; Stage-2 xác nhận khi prob >= 0.65
+limit_memory: {stable_frames: 3, conf: 0.55, window_size: 5, max_gap: 1}  # conf=0.55 + cửa sổ trượt 5 khung (ổn định >= 3 khung)
 alert: {warn_ratio: 0.9, level3_over_kmh: 10, level3_over_seconds: 5, hysteresis_kmh: 2}
 speed_timeout_s: 2.0
 prohibition_ttl_s: 5.0   # cảnh báo biển cấm chỉ hiển thị trong 5s kể từ khi phát hiện ổn định
@@ -14,12 +14,25 @@ lane:
   enabled: true
   board_classes: ["P.127b", "P.127c", "lane_speed_board"]  # nếu sau này train thêm lớp "bảng" riêng
   min_lanes: 2              # >= 2 biển thẳng hàng mới coi là bảng theo làn
-  conf: 0.45                # conf tối thiểu của từng biển trong bảng
+  conf: 0.55                # conf tối thiểu của từng biển trong bảng
   stable_frames: 3          # bảng phải ổn định >= 3 khung trong cửa sổ
   window_size: 6
   max_gap: 2
   board_hold_s: 4.0         # trong 4s sau khi thấy bảng, 1 ô lẻ của bảng không bị hiểu là biển đơn mới
   unknown_lane_policy: min  # chưa biết làn: min (an toàn, lấy giới hạn thấp nhất) | max | none
-  expand_board: true        # quét thêm vòng tròn đỏ cùng hàng với biển P.127 (bắt ô YOLO bỏ sót)
+  expand_board: false       # tắt quét màu đỏ tự do mặc định để tránh bắt nhầm vật thể đỏ thành biển tốc độ
   estimator: {enabled: true, roi_top: 0.55, center_ratio: 0.5, every_n_frames: 2}
   tracker: {window: 15, min_votes: 5, min_conf: 0.4}
+# Thông báo giọng nói tiếng Việt (edge-tts có cache mp3 offline -> phát tức thì)
+voice:
+  enabled: true
+  voice: "vi-VN-HoaiMyNeural"   # hoặc vi-VN-NamMinhNeural (giọng nam)
+  rate: "+0%"                   # tốc độ đọc tự nhiên (+0%, +5%, +10%)
+  announce_limit: true          # đọc khi có giới hạn tốc độ mới / đổi làn
+  announce_end_limit: true      # đọc khi hết giới hạn tốc độ
+  announce_approaching: true    # đọc khi sắp vượt giới hạn (mức 1)
+  announce_over: true           # đọc khi vượt / vượt nguy hiểm (mức 2 & 3)
+  limit_cooldown_s: 3.0
+  approaching_cooldown_s: 8.0
+  over_repeat_s: 6.0            # nhắc lại mỗi 6 giây nếu vẫn vượt liên tục
+  cache_dir: output/voice_cache

@@ -31,6 +31,7 @@ from core.lane_viz import draw_lane_overlay, lane_text
 from core.prohibition import GROUP_LABEL
 from core.runner import Runner
 from core.sources.manual_speed_source import ManualSpeedSource
+from core.voice_alert import VoiceNotifier
 from scripts.realtime_demo import annotate_frame
 
 # ===================== HẰNG SỐ HAY CHỈNH =====================
@@ -60,8 +61,10 @@ SIM_ACCEL_RATE = 20.0   # km/h/s khi đứng yên (giảm dần gần max)
 SIM_BRAKE_RATE = 40.0   # km/h/s
 SIM_DRAG_RATE = 3.0     # km/h/s lực cản cố định
 SIM_DRAG_COEF = 0.02    # lực cản tỉ lệ tốc độ (1/s)
-PROHIB_SHOW_S = 6.0     # tablet giữ biển cấm bao lâu
+PROHIB_SHOW_S = 6.0     # tablet giữ biển cấm chính bao lâu trước khi thu nhỏ xuống khay dưới
 PROHIB_BLINK_S = 2.0    # nhấp nháy bao lâu khi có biển mới
+PROHIB_HIST_MAX = 4     # tối đa 4 biển cấm đã phát hiện thu nhỏ ở khay dưới
+PROHIB_HIST_S = 14.0    # thời gian mỗi biển cấm thu nhỏ tồn tại ở khay dưới (mất dần theo thời gian)
 LOG_MAX_LINES = 200
 LOG_DEDUP_S = 2.0
 GAS_KEYS = {"Up", "w", "W"}
@@ -467,10 +470,39 @@ class TabletCanvas(tk.Canvas):  # [MỚI] tablet ô tô góc dưới trái
         self.over_danger = over_danger_kmh
         self.max_speed = max_speed
         self._sig = None
-        self._prohib = None  # (key, param, name, group, shown_at)
+        self._prohib = None  # biển chính đang phóng to: (key, param, name, group, shown_at)
+        self._prohib_hist: list[tuple[str, object, str, str, float]] = []  # tối đa 4 biển thu nhỏ ở dưới
+
+    def clear_prohibitions(self) -> None:
+        self._prohib = None
+        self._prohib_hist.clear()
+        self._sig = None
+
+    def _push_to_hist(self, item: tuple, entered_at: float) -> None:
+        """Đưa một biển cấm xuống khay thu nhỏ (tối đa PROHIB_HIST_MAX=4, mới nhất bên trái)."""
+        key, param, name, group, _ = item
+        self._prohib_hist = [
+            h for h in self._prohib_hist if (h[0], h[1], h[2]) != (key, param, name)
+        ]
+        self._prohib_hist.insert(0, (key, param, name, group, entered_at))
+        if len(self._prohib_hist) > PROHIB_HIST_MAX:
+            self._prohib_hist = self._prohib_hist[:PROHIB_HIST_MAX]
 
     def show_prohibition(self, key: str, param, name: str, group: str) -> None:
-        self._prohib = (key, param, name, group, time.monotonic())
+        now = time.monotonic()
+        if self._prohib is not None:
+            if (self._prohib[0], self._prohib[1], self._prohib[2]) == (key, param, name):
+                # cùng loại biển đang hiện chính -> làm mới thời gian
+                self._prohib = (key, param, name, group, now)
+                self._sig = None
+                return
+            # có biển cấm mới khác loại -> đẩy biển đang hiện xuống khay thu nhỏ ngay lập tức
+            self._push_to_hist(self._prohib, now)
+        # nếu biển mới đang nằm sẵn ở khay thu nhỏ thì nhấc lên ô chính để không bị trùng
+        self._prohib_hist = [
+            h for h in self._prohib_hist if (h[0], h[1], h[2]) != (key, param, name)
+        ]
+        self._prohib = (key, param, name, group, now)
         self._sig = None
 
     def _gauge_color(self, speed: float, limit) -> str:
@@ -488,23 +520,34 @@ class TabletCanvas(tk.Canvas):  # [MỚI] tablet ô tô góc dưới trái
                lane_tag: str = "") -> None:
         p = self._prohib
         if p is not None and now - p[4] > PROHIB_SHOW_S:
+            # hết thời gian hiện to -> thu nhỏ xuống khay dưới và mất dần theo thời gian
+            self._push_to_hist(p, p[4] + PROHIB_SHOW_S)
             self._prohib = p = None
+        if self._prohib_hist:
+            self._prohib_hist = [
+                h for h in self._prohib_hist if now - h[4] <= PROHIB_HIST_S
+            ]
         blink, rem = None, 0
         if p is not None:
             age = now - p[4]
             blink = int(age * 4) % 2 if age < PROHIB_BLINK_S else 2
             rem = int((PROHIB_SHOW_S - age) * 10)
+        hist_sig = tuple(
+            (h[0], h[1], int(max(0.0, (PROHIB_HIST_S - (now - h[4])) * 4)))
+            for h in self._prohib_hist
+        )
         strip_phase = int(now * 3) % 2 if (running and limit and level >= 2) else 0
         clock = time.strftime("%H:%M:%S")
         sig = (clock, int(round(speed)), limit, level, running, mode, p[4] if p else None, blink, rem, strip_phase,
-               lane_tag)
+               lane_tag, hist_sig)
         if sig == self._sig:
             return  # không đổi gì -> không vẽ lại (đỡ tốn CPU khi đang detect)
         self._sig = sig
         self._lane_tag = lane_tag
-        self._draw(clock, speed, limit, level, running, mode, p, blink, rem, strip_phase)
+        self._draw(clock, speed, limit, level, running, mode, p, blink, rem, strip_phase, now)
 
-    def _draw(self, clock, speed, limit, level, running, mode, p, blink, rem, strip_phase) -> None:
+    def _draw(self, clock, speed, limit, level, running, mode, p, blink, rem, strip_phase,
+              now: float = 0.0) -> None:
         c, W, H = self, TABLET_W, TABLET_H
         c.delete("all")
         # viền tablet
@@ -561,27 +604,47 @@ class TabletCanvas(tk.Canvas):  # [MỚI] tablet ô tô góc dưới trái
                       font=(FONT, 8, "bold"), fill=C["accent"] if getattr(self, "_lane_tag", "") else C["dim"])
         c.create_text(rx0 + 50, 84, text=f"{limit} km/h" if limit else "-- km/h", anchor="w",
                       font=(FONT, 13, "bold"), fill=C["text"] if limit else C["muted"])
-        # ô biển cấm vừa phát hiện
-        bx0, by0, bx1, by1 = rx0, 104, rx1, 232
+        # ô biển cấm vừa phát hiện + khay 4 biển cấm thu nhỏ ở dưới (mất dần theo thời gian)
+        bx0, by0, bx1, by1 = rx0, 102, rx1, 234
         bcx = (bx0 + bx1) / 2
+        sep_y = by0 + 92  # đường ngăn giữa biển chính ở trên và khay 4 biển thu nhỏ ở dưới
         if p is not None:
             key, param, name, _group, _t = p
             fill = "#3A0C16" if blink == 1 else "#1A0A10"
             outline = C["prohib"] if blink in (1, 2) else "#4A1622"
             round_rect(c, bx0, by0, bx1, by1, 10, fill=fill, outline=outline, width=3 if blink != 2 else 2)
-            c.create_text(bcx, by0 + 11, text="BIỂN CẤM VỪA PHÁT HIỆN", font=(FONT, 7, "bold"), fill=C["prohib"])
-            draw_sign(c, bcx, by0 + 48, 28, key, param)
-            c.create_text(bcx, by0 + 80, text=name, width=bx1 - bx0 - 12, font=(FONT, 8, "bold"),
+            c.create_text(bcx, by0 + 10, text="BIỂN CẤM VỪA PHÁT HIỆN", font=(FONT, 7, "bold"), fill=C["prohib"])
+            draw_sign(c, bcx, by0 + 38, 21, key, param)
+            c.create_text(bcx, by0 + 62, text=name, width=bx1 - bx0 - 10, font=(FONT, 7, "bold"),
                           fill=C["text"], justify="center", anchor="n")
             fr = max(0.0, rem / (PROHIB_SHOW_S * 10))
-            c.create_line(bx0 + 10, by1 - 6, bx0 + 10 + (bx1 - bx0 - 20) * fr, by1 - 6,
-                          fill=C["prohib"], width=3, capstyle="round")
+            c.create_line(bx0 + 10, sep_y - 4, bx0 + 10 + (bx1 - bx0 - 20) * fr, sep_y - 4,
+                          fill=C["prohib"], width=2, capstyle="round")
         else:
             round_rect(c, bx0, by0, bx1, by1, 10, fill="#0B1118", outline="#1A2431", width=1)
-            c.create_text(bcx, by0 + 11, text="BIỂN CẤM VỪA PHÁT HIỆN", font=(FONT, 7, "bold"), fill=C["muted"])
-            c.create_oval(bcx - 26, by0 + 22, bcx + 26, by0 + 74, outline="#243042", width=4)
-            c.create_text(bcx, by0 + 48, text="—", font=(FONT, 12, "bold"), fill=C["muted"])
-            c.create_text(bcx, by0 + 94, text="Chưa có biển cấm", font=(FONT, 8), fill=C["muted"])
+            c.create_text(bcx, by0 + 10, text="BIỂN CẤM VỪA PHÁT HIỆN", font=(FONT, 7, "bold"), fill=C["muted"])
+            c.create_oval(bcx - 19, by0 + 19, bcx + 19, by0 + 57, outline="#243042", width=3)
+            c.create_text(bcx, by0 + 38, text="—", font=(FONT, 11, "bold"), fill=C["muted"])
+            c.create_text(bcx, by0 + 70, text="Chưa có biển cấm", font=(FONT, 8), fill=C["muted"])
+
+        # Khay 4 biển cấm đã phát hiện thu nhỏ ngay bên dưới (mất dần theo thời gian)
+        c.create_line(bx0 + 8, sep_y, bx1 - 8, sep_y, fill="#1A2431", width=1)
+        slot_cy = (sep_y + by1 - 6) / 2
+        for i in range(PROHIB_HIST_MAX):
+            scx = bx0 + 20 + i * 31
+            if i < len(self._prohib_hist):
+                h_key, h_param, _h_name, _h_group, h_t = self._prohib_hist[i]
+                life = max(0.0, min(1.0, 1.0 - (now - h_t) / PROHIB_HIST_S))
+                # Khi biển sắp hết hạn (life < 0.35), thu nhỏ nhẹ bán kính để tạo hiệu ứng mờ/mất dần
+                r_mini = 11.0 * (0.75 + 0.25 * (life / 0.35)) if life < 0.35 else 11.0
+                draw_sign(c, scx, slot_cy, r_mini, h_key, h_param)
+                bar_w = max(2.0, 20.0 * life)
+                bar_col = _mix("#243042", C["prohib"], life)
+                c.create_line(scx - 10, by1 - 5, scx - 10 + bar_w, by1 - 5,
+                              fill=bar_col, width=2, capstyle="round")
+            else:
+                c.create_oval(scx - 10, slot_cy - 10, scx + 10, slot_cy + 10,
+                              outline="#16202C", width=1)
         # dải cảnh báo
         x0, x1, y0, y1 = sx0 + 10, sx1 - 10, 240, 274
         over = max(0.0, speed - limit) if limit else 0.0
@@ -665,6 +728,7 @@ class DesktopApp:
         self.cfg = cfg
         self.runner: Runner | None = None
         self.speed_src = ManualSpeedSource()
+        self.voice = VoiceNotifier(cfg)
         self.running = False
         self.t0 = 0.0
         self._img = None  # giữ tham chiếu PhotoImage, nếu không sẽ bị GC thu mất ảnh
@@ -747,10 +811,16 @@ class DesktopApp:
                                       bg=C["panel"], width=8)
         self.speed_val_lbl.grid(row=1, column=2, pady=(4, 10))
         self.cruise_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(ctrl, text="Giữ tốc độ (không trôi)", variable=self.cruise_var, font=(FONT, 9),
+        opt_row = tk.Frame(ctrl, bg=C["panel"])
+        opt_row.grid(row=1, column=3, columnspan=2, sticky="w", padx=(8, 14), pady=(4, 10))
+        tk.Checkbutton(opt_row, text="Giữ tốc độ", variable=self.cruise_var, font=(FONT, 9),
                        fg=C["dim"], bg=C["panel"], activebackground=C["panel"], activeforeground=C["text"],
-                       selectcolor=C["field"], highlightthickness=0, bd=0, takefocus=0).grid(
-            row=1, column=3, columnspan=2, sticky="w", padx=(8, 14), pady=(4, 10))
+                       selectcolor=C["field"], highlightthickness=0, bd=0, takefocus=0).pack(side="left")
+        self.voice_var = tk.BooleanVar(value=self.voice.enabled)
+        tk.Checkbutton(opt_row, text="🔊 Giọng nói", variable=self.voice_var, command=self._on_voice_toggle,
+                       font=(FONT, 9), fg=C["dim"], bg=C["panel"], activebackground=C["panel"],
+                       activeforeground=C["text"], selectcolor=C["field"],
+                       highlightthickness=0, bd=0, takefocus=0).pack(side="left", padx=(12, 0))
 
         # [MỚI] chọn làn đang chạy cho giới hạn tốc độ theo làn (bảng P.127b)
         tk.Label(ctrl, text="Làn xe (phím 0-6):", **lab).grid(row=2, column=0, sticky="w",
@@ -871,6 +941,11 @@ class DesktopApp:
             self.runner.set_manual_lane(lane)
         self.log.add("Chọn làn: tự động (theo vạch kẻ đường)" if lane is None
                      else f"Chọn làn tay: làn {lane} (tính từ trái)", "info")
+
+    def _on_voice_toggle(self) -> None:
+        on = bool(self.voice_var.get())
+        self.voice.set_enabled(on)
+        self.log.add("Đã bật thông báo giọng nói." if on else "Đã tắt thông báo giọng nói.", "info")
 
     def _on_pedal_mouse(self, kind: str, down: bool) -> None:
         self._inp[f"{kind}_mouse"] = down
@@ -998,6 +1073,8 @@ class DesktopApp:
             return
         self.runner.set_manual_lane(self.manual_lane)
         self._prev_lane_key = None
+        self.voice.reset()
+        self.tablet.clear_prohibitions()
         self.running = True
         self._stop_evt.clear()
         self._worker_eof = False
@@ -1017,6 +1094,7 @@ class DesktopApp:
 
     def stop(self) -> None:
         self._stop_worker()
+        self.voice.reset()
         self._set_running_ui(False)
         self.log.add("Đã dừng.", "info")
 
@@ -1127,6 +1205,7 @@ class DesktopApp:
         speed_txt = f"{st.speed:.0f} km/h" if st.speed is not None else "--"
         self.status.config(text=f"Tốc độ {speed_txt} — khung {frame_id} ({fps:.1f} FPS)")
         self._log_state_changes(st)
+        self.voice.update(st)
         self._notify_prohibitions(r)
 
     def _log_state_changes(self, st) -> None:  # [MỚI]
@@ -1182,6 +1261,7 @@ class DesktopApp:
                 pass
             self._sim_after = None
         self._stop_worker()
+        self.voice.close()
         self.root.destroy()
 
 

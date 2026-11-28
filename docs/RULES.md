@@ -74,7 +74,15 @@ Khi đường có bảng phân làn giới hạn tốc độ (P.127b / P.127c �
    - `LaneEstimator` lọc vạch kẻ đường trắng/vàng ở nửa dưới khung hình (`roi_top`), ngoại suy xuống đáy ảnh để đếm số vạch bên trái (`ego_from_left`) và bên phải (`ego_from_right`) tâm xe, rồi làm mượt qua `EgoLaneTracker` (bỏ phiếu đa số trong cửa sổ `tracker.window` khung).
    - Ưu tiên: làn do tài xế chọn tay (`manual`, phím `1–6` trên Desktop App, `0` = tự động) → làn tự động (`auto`, nếu `ego_from_left` và `ego_from_right` mâu thuẫn thì lấy làn có giới hạn thấp hơn để an toàn) → chính sách dự phòng khi chưa rõ làn (`unknown_lane_policy`: `min` / `max` / `none`).
 
-## 8. Tham số trong `config.yaml`
+## 8. Thông báo bằng giọng nói (`voice_alert.py`)
+
+- **Giới hạn tốc độ mới (`limit`)**: đọc `"Giới hạn tốc độ <X> ki lô mét trên giờ"` (hoặc `"Làn <k>, giới hạn tốc độ <X> ki lô mét trên giờ"` khi đang áp dụng bảng phân làn). Khi gặp `end_speed_limit` đọc `"Hết giới hạn tốc độ"`.
+- **Sắp vượt giới hạn (`level == 1`)**: khi chuyển từ mức 0 lên mức 1 đọc `"Chú ý, sắp vượt giới hạn tốc độ <X> ki lô mét trên giờ"` (giãn cách tối thiểu `voice.approaching_cooldown_s` giây).
+- **Vượt giới hạn (`level == 2`)**: ưu tiên cao, ngắt câu thông thường đang phát để đọc `"Cảnh báo, bạn đang vượt giới hạn tốc độ <X> ki lô mét trên giờ"`, nhắc lại mỗi `voice.over_repeat_s` giây nếu vẫn vượt liên tục.
+- **Vượt nguy hiểm (`level == 3`)**: ưu tiên cao nhất, ngắt câu đang phát để đọc `"Nguy hiểm, vượt quá giới hạn <X> ki lô mét trên giờ, hãy giảm tốc ngay"`, nhắc lại mỗi `voice.over_repeat_s` giây.
+- **Chống trễ & hoạt động offline**: chạy trên luồng nền riêng (không ảnh hưởng FPS/UI), cache file `.mp3` vào `voice.cache_dir` (`output/voice_cache/`) sau lần tổng hợp `edge-tts` đầu tiên để các lần sau phát tức thì kể cả khi không có mạng; có dự phòng Windows SAPI / `pyttsx3` / `winsound.Beep`.
+
+## 9. Tham số trong `config.yaml`
 
 | Khóa | Ý nghĩa | Mặc định |
 | --- | --- | --- |

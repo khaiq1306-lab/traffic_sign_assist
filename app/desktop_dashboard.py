@@ -22,6 +22,7 @@ from core.engine import Engine
 from core.lane_viz import draw_lane_overlay, lane_text
 from core.messages import SpeedMsg
 from core.sources.scenario_source import ScenarioSource
+from core.voice_alert import VoiceNotifier
 
 try:
     from PIL import Image, ImageTk
@@ -45,6 +46,7 @@ class DesktopDashboard:
         self.is_processing = False
         self.should_stop = False
         self.engine: Engine | None = None
+        self.voice = VoiceNotifier(self.cfg)
 
         self._build_ui()
 
@@ -93,6 +95,10 @@ class DesktopDashboard:
         lane_cb.pack(pady=5)
         lane_cb.bind("<<ComboboxSelected>>", self._on_lane_change)
 
+        self.voice_var = tk.BooleanVar(value=self.voice.enabled)
+        ttk.Checkbutton(ctrl, text="🔊 Thông báo giọng nói", variable=self.voice_var,
+                        command=self._on_voice_toggle).pack(pady=(8, 0), anchor=tk.W)
+
         # Màn hình video phải
         main = ttk.Frame(self.root, padding=10)
         main.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
@@ -130,6 +136,7 @@ class DesktopDashboard:
 
     def _stop(self):
         self.should_stop = True
+        self.voice.reset()
 
     def _run_video(self):
         try:
@@ -137,6 +144,7 @@ class DesktopDashboard:
             engine = Engine(self.cfg, trip_id="desktop", db_path=":memory:")
             self.engine = engine
             engine.set_manual_lane(self._manual_lane())
+            self.voice.reset()
 
             speed_events = []
             if self.scenario_path and os.path.exists(self.scenario_path):
@@ -179,6 +187,7 @@ class DesktopDashboard:
                 engine.tick(ts)
 
                 st = engine.state()
+                self.voice.update(st, ts=ts)
 
                 # Vẽ overlay
                 for d in msg.detections:
@@ -251,6 +260,9 @@ class DesktopDashboard:
         if self.engine is not None:
             self.engine.set_manual_lane(self._manual_lane())
 
+    def _on_voice_toggle(self):
+        self.voice.set_enabled(bool(self.voice_var.get()))
+
     def _finished(self, score, violations, out_path):
         self.is_processing = False
         self.btn_start.config(state=tk.NORMAL)
@@ -263,6 +275,7 @@ class DesktopDashboard:
 
     def _on_close(self):
         self.should_stop = True
+        self.voice.close()
         self.root.destroy()
 
 
