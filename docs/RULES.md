@@ -74,7 +74,17 @@ Khi đường có bảng phân làn giới hạn tốc độ (P.127b / P.127c �
    - `LaneEstimator` lọc vạch kẻ đường trắng/vàng ở nửa dưới khung hình (`roi_top`), ngoại suy xuống đáy ảnh để đếm số vạch bên trái (`ego_from_left`) và bên phải (`ego_from_right`) tâm xe, rồi làm mượt qua `EgoLaneTracker` (bỏ phiếu đa số trong cửa sổ `tracker.window` khung).
    - Ưu tiên: làn do tài xế chọn tay (`manual`, phím `1–6` trên Desktop App, `0` = tự động) → làn tự động (`auto`, nếu `ego_from_left` và `ego_from_right` mâu thuẫn thì lấy làn có giới hạn thấp hơn để an toàn) → chính sách dự phòng khi chưa rõ làn (`unknown_lane_policy`: `min` / `max` / `none`).
 
-## 8. Thông báo bằng giọng nói (`voice_alert.py`)
+## 8. Giới hạn tốc độ theo loại phương tiện (`vehicle_speed.py`, `subplate_classifier.py`)
+
+- **Tự động phân biệt Theo làn vs Theo phương tiện**:
+  - Với mỗi biển `P.127*`, `Detector` cắt vùng ngay bên dưới biển và phân loại bằng `SubPlateClassifier` (Stage-2 64×64) kết hợp ghép hình học các lớp `S.505a*` / `R.415a` của YOLO:
+    - Nếu là nền bảng gộp làn xanh dương (`lane_blue` / `R.415a`) → chuyển sang chế độ **Theo làn** (`LaneBoardMemory`).
+    - Nếu là biển phụ trắng hình phương tiện (`car_bus`, `truck_cont`, `motorbike`) → chuyển sang chế độ **Theo phương tiện** (`VehicleSpeedMemory`), không gom nhầm các biển cạnh nhau trên cần vươn thành bảng phân làn.
+- **Đối chiếu phương tiện của người lái (`resolve_vehicle_limit`)**:
+  - Người lái chọn loại xe (`car` = Ô tô con, `bus` = Xe khách, `truck` = Xe tải, `container` = Container, `motorbike` = Xe máy).
+  - Hệ thống tự lấy đúng giới hạn ứng với nhóm phương tiện của xe đang chạy; nếu biển phụ chỉ giới hạn loại xe khác (ví dụ chỉ giới hạn xe tải `50 km/h` trong khi xe đang chạy là ô tô con), xe giữ nguyên giới hạn chung trước đó.
+
+## 9. Thông báo bằng giọng nói (`voice_alert.py`)
 
 - **Giới hạn tốc độ mới (`limit`)**: đọc `"Giới hạn tốc độ <X> ki lô mét trên giờ"` (hoặc `"Làn <k>, giới hạn tốc độ <X> ki lô mét trên giờ"` khi đang áp dụng bảng phân làn). Khi gặp `end_speed_limit` đọc `"Hết giới hạn tốc độ"`.
 - **Sắp vượt giới hạn (`level == 1`)**: khi chuyển từ mức 0 lên mức 1 đọc `"Chú ý, sắp vượt giới hạn tốc độ <X> ki lô mét trên giờ"` (giãn cách tối thiểu `voice.approaching_cooldown_s` giây).

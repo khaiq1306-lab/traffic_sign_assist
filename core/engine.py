@@ -18,6 +18,8 @@ from core.lane_speed import (DEFAULT_BOARD_CLASSES, EgoLaneTracker, LaneBoardMem
 from core.messages import AlertMsg, DetectionMsg, LaneInfo, ProhibitionMsg, SpeedMsg, ViolationRecord
 from core.prohibition import ProhibitionMonitor
 from core.speed_limit_memory import END_LIMIT_CLS, SpeedLimitMemory
+from core.vehicle_speed import (VEHICLE_TYPES, VehicleSpeedMemory, find_vehicle_signs,
+                                resolve_vehicle_limit)
 from core.violation_log import ViolationLog
 
 
@@ -45,8 +47,12 @@ class EngineState:
     lane_limits: list[int] | None = None   # giới hạn từng làn (trái -> phải) của bảng đang hiệu lực
     ego_lane: int | None = None            # làn đang dùng để tính giới hạn (1 = trái cùng)
     lane_source: str = "none"              # manual | auto | policy | none
-    limit_source: str = "none"             # lane_board | sign | none
+    limit_source: str = "none"             # lane_board | vehicle_board | sign | none
     lane_info: LaneInfo | None = None      # ước lượng làn đã làm mượt (từ vạch kẻ đường)
+    # --- giới hạn theo phương tiện (P.127 + S.505a / P.127c) ---
+    vehicle_limits: dict[str, int] | None = None  # {sub_plate_key: speed_limit}
+    vehicle_type: str = "car"                     # loại xe của người lái (car|bus|truck|container|motorbike)
+    matched_vehicle_group: str | None = None      # khóa biển phụ khớp với vehicle_type
 
 
 class Engine:
@@ -56,6 +62,7 @@ class Engine:
         win_sz = lm.get("window_size")
         max_gap = lm.get("max_gap", 0)
         self._classes = _load_classes(cfg["detector"]["classes"])
+        self._min_box_px = int(lm.get("min_box_px", 0))
         self._memory = SpeedLimitMemory(
             lm["stable_frames"],
             lm["conf"],
@@ -97,8 +104,21 @@ class Engine:
         self._lane_limits: list[int] | None = None
         self._last_board_ts: float | None = None
         self._manual_lane: int | None = None
+        # --- giới hạn theo phương tiện ---
+        vh = cfg.get("vehicle", {}) or {}
+        self._veh_on = bool(vh.get("enabled", True))
+        default_vtype = str(vh.get("type", "car"))
+        self._vehicle_type: str = default_vtype if default_vtype in VEHICLE_TYPES else "car"
+        self._veh_conf = float(vh.get("conf", lm["conf"]))
+        self._veh_mem = VehicleSpeedMemory(
+            int(vh.get("stable_frames", lm["stable_frames"])),
+            int(vh.get("window_size", 6)),
+            int(vh.get("max_gap", 2)),
+        )
+        self._vehicle_limits: dict[str, int] | None = None
+        self._last_veh_ts: float | None = None
 
-    # ---------- giới hạn theo làn ----------
+    # ---------- giới hạn theo làn & theo phương tiện ----------
     def set_manual_lane(self, lane: int | None) -> None:
         """Người lái chọn làn (1 = trái cùng); None = tự động theo vạch kẻ đường."""
         self._manual_lane = lane if (lane is None or lane >= 1) else None
@@ -107,56 +127,131 @@ class Engine:
     def manual_lane(self) -> int | None:
         return self._manual_lane
 
-    def _resolve(self) -> tuple[int | None, int | None, str, str]:
-        """(limit hiệu lực, làn dùng, lane_source, limit_source)."""
+    def set_vehicle_type(self, vehicle_type: str) -> None:
+        """Người lái chọn loại phương tiện của mình (car | bus | truck | container | motorbike)."""
+        if vehicle_type in VEHICLE_TYPES:
+            self._vehicle_type = vehicle_type
+
+    @property
+    def vehicle_type(self) -> str:
+        return self._vehicle_type
+
+    def _resolve(self) -> tuple[int | None, int | None, str, str, str | None]:
+        """(limit hiệu lực, làn dùng, lane_source, limit_source, matched_vehicle_group)."""
         if self._lane_limits:
             limit, idx, src = resolve_lane_limit(self._lane_limits, self._manual_lane,
                                                  self._lane_tracker.current, self._lane_policy)
-            return limit, idx, src, "lane_board"
+            return limit, idx, src, "lane_board", None
+        if self._vehicle_limits:
+            lim, matched = resolve_vehicle_limit(
+                self._vehicle_limits, self._vehicle_type, fallback_limit=self._memory.current_limit
+            )
+            return lim, None, "none", "vehicle_board", matched
         lim = self._memory.current_limit
-        return lim, None, "none", ("sign" if lim is not None else "none")
+        return lim, None, "none", ("sign" if lim is not None else "none"), None
 
     @property
     def current_limit(self) -> int | None:
         return self._resolve()[0]
+
+    def _update_vehicle_mode(self, msg: DetectionMsg) -> DetectionMsg:
+        """Tìm biển tốc độ gắn biển phụ phương tiện; tách chúng (và các biển ngang kề bên trên cùng
+        cần vươn) khỏi luồng bảng làn / biển đơn."""
+        vmap, veh_dets = find_vehicle_signs(
+            msg.detections, self._classes, self._veh_conf, self._min_box_px
+        )
+        if veh_dets:
+            self._last_veh_ts = msg.ts
+        if self._veh_mem.update(vmap):
+            self._vehicle_limits = self._veh_mem.active
+            self._lane_limits = None
+            self._board_mem.clear()
+            if self._vehicle_limits and len(self._vehicle_limits) >= 2:
+                # Cụm biển phân tốc độ theo phương tiện (vd 80 ô tô | 60 xe tải) thay thế giới hạn cũ
+                self._memory.reset()
+        if not veh_dets:
+            return msg
+        veh_ids = {id(d) for d in veh_dets}
+        # Tránh trường hợp 1 biển trên cùng cần vươn tạm hụt sub_plate bị hiểu nhầm là biển đơn
+        rest = []
+        for d in msg.detections:
+            if id(d) in veh_ids:
+                continue
+            if self._classes.get(d.cls) is not None and any(
+                abs(((d.bbox[1] + d.bbox[3]) - (vd.bbox[1] + vd.bbox[3])) / 2.0)
+                <= 0.45 * max(1, vd.bbox[3] - vd.bbox[1])
+                for vd in veh_dets
+            ):
+                continue
+            rest.append(d)
+        return DetectionMsg(ts=msg.ts, frame_id=msg.frame_id, detections=rest, lane=msg.lane)
 
     def _update_lane_mode(self, msg: DetectionMsg) -> DetectionMsg:
         """Tìm bảng tốc độ theo làn; trả DetectionMsg chỉ còn các biển KHÔNG thuộc bảng
         (để SpeedLimitMemory không hiểu nhầm từng ô của bảng là biển đơn)."""
         if msg.lane is not None:
             self._lane_tracker.update(msg.lane)
-        boards = find_lane_boards(msg.detections, self._classes, self._lane_conf,
-                                  self._board_classes, self._min_lanes)
+        all_boards = find_lane_boards(msg.detections, self._classes, self._lane_conf,
+                                      self._board_classes, self._min_lanes)
+        # Bỏ qua bảng còn quá xa (chiều cao trung bình < _min_box_px) khi chốt số, nhưng vẫn
+        # loại các ô của nó khỏi SpeedLimitMemory để không bị hiểu nhầm là biển đơn.
+        boards = [
+            b for b in all_boards
+            if self._min_box_px <= 0
+            or (sum(d.bbox[3] - d.bbox[1] for d in b.members) / max(1, len(b.members))) >= self._min_box_px
+        ]
         best = max(boards, key=lambda b: (len(b.limits), b.area), default=None)
         if best is not None:
             self._last_board_ts = msg.ts
         if self._board_mem.update(best):
             self._lane_limits = self._board_mem.active
-            self._memory.reset()  # bảng theo làn thay cho biển đơn trước đó
-        members = {id(d) for b in boards for d in b.members}
+            self._vehicle_limits = None
+            self._veh_mem.clear()
+            self._memory.reset()  # bảng theo làn thay cho biển đơn/theo phương tiện trước đó
+        members = {id(d) for b in all_boards for d in b.members}
         if not members:
             return msg
         rest = [d for d in msg.detections if id(d) not in members]
         return DetectionMsg(ts=msg.ts, frame_id=msg.frame_id, detections=rest, lane=msg.lane)
 
     def on_detection(self, msg: DetectionMsg) -> list[ProhibitionMsg]:
-        """Cập nhật bộ nhớ giới hạn (biển đơn + bảng theo làn) + bộ đếm biển cấm;
+        """Cập nhật bộ nhớ giới hạn (theo phương tiện + bảng theo làn + biển đơn) + biển cấm;
         trả các ProhibitionMsg mới phát sinh."""
-        mem_msg = self._update_lane_mode(msg) if self._lane_on else msg
+        cur_msg = self._update_vehicle_mode(msg) if self._veh_on else msg
+        mem_msg = self._update_lane_mode(cur_msg) if self._lane_on else cur_msg
+        if self._min_box_px > 0:
+            # biển tốc độ đơn quá nhỏ (ở rất xa) đọc số không tin cậy -> bỏ, chờ xe đến gần hơn
+            kept = [d for d in mem_msg.detections
+                    if self._classes.get(d.cls) is None or (d.bbox[3] - d.bbox[1]) >= self._min_box_px]
+            if len(kept) != len(mem_msg.detections):
+                mem_msg = DetectionMsg(ts=mem_msg.ts, frame_id=mem_msg.frame_id,
+                                       detections=kept, lane=mem_msg.lane)
         seq = self._memory.change_seq
         self._memory.update(mem_msg)
-        if self._lane_limits and self._memory.change_seq != seq:
+        if self._memory.change_seq != seq:
             cls = self._memory.last_applied_cls
             v = self._classes.get(cls) if cls else None
-            recent_board = (self._last_board_ts is not None
-                            and msg.ts - self._last_board_ts <= self._board_hold)
-            if cls != END_LIMIT_CLS and v in self._lane_limits and recent_board:
-                # một ô của bảng vừa thấy bị nhìn lẻ (các ô khác ra khỏi khung) -> không phải biển mới
-                self._memory.reset()
-            else:
-                # biển đơn mới / biển hết giới hạn -> thoát chế độ theo làn
+            if cls == END_LIMIT_CLS:
                 self._lane_limits = None
                 self._board_mem.clear()
+                self._vehicle_limits = None
+                self._veh_mem.clear()
+            elif self._lane_limits:
+                recent_board = (self._last_board_ts is not None
+                                and msg.ts - self._last_board_ts <= self._board_hold)
+                if v in self._lane_limits and recent_board:
+                    self._memory.reset()
+                else:
+                    self._lane_limits = None
+                    self._board_mem.clear()
+            elif self._vehicle_limits:
+                recent_veh = (self._last_veh_ts is not None
+                              and msg.ts - self._last_veh_ts <= self._board_hold)
+                if v in self._vehicle_limits.values() and recent_veh:
+                    self._memory.reset()
+                else:
+                    self._vehicle_limits = None
+                    self._veh_mem.clear()
         pms = self._prohibition.update_all(msg)
         if not pms:
             return []
@@ -184,7 +279,7 @@ class Engine:
 
     def state(self) -> EngineState:
         recs = self._log.records()
-        limit, idx, lane_src, limit_src = self._resolve()
+        limit, idx, lane_src, limit_src, matched_veh = self._resolve()
         return EngineState(
             limit=limit,
             speed=self._speed,
@@ -198,6 +293,9 @@ class Engine:
             lane_source=lane_src,
             limit_source=limit_src,
             lane_info=self._lane_tracker.current,
+            vehicle_limits=dict(self._vehicle_limits) if self._vehicle_limits else None,
+            vehicle_type=self._vehicle_type,
+            matched_vehicle_group=matched_veh,
         )
 
     def end_trip(self, ts: float) -> tuple[int, list[ViolationRecord]]:

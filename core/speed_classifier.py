@@ -29,10 +29,12 @@ SPEED_CLASSES: list[tuple[int, str, int]] = [
     (56, "P.127*110", 110),
     (57, "P.127*120", 120),
 ]
+REJECT_CLASS_IDX = len(SPEED_CLASSES)  # lớp thứ 10 (idx=9): không phải biển giới hạn tốc độ (nền/biển khác)
 
 YOLO_ID_TO_IDX: dict[int, int] = {cid: i for i, (cid, _, _) in enumerate(SPEED_CLASSES)}
 NAME_TO_IDX: dict[str, int] = {name: i for i, (_, name, _) in enumerate(SPEED_CLASSES)}
 IDX_TO_INFO: dict[int, tuple[int, str, int]] = {i: info for i, info in enumerate(SPEED_CLASSES)}
+IDX_TO_INFO[REJECT_CLASS_IDX] = (-1, "REJECT", 0)
 
 
 class _ConvBlock(nn.Module):
@@ -134,9 +136,12 @@ class SpeedSignClassifier:
         self.min_box_size = min_box_size
         self.img_size = img_size
         self.device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-        self.model = SpeedNet(num_classes=len(SPEED_CLASSES))
         ckpt: dict[str, Any] = torch.load(weights_path, map_location=self.device, weights_only=True)
         state_dict = ckpt["model_state_dict"] if isinstance(ckpt, dict) and "model_state_dict" in ckpt else ckpt
+        out_w = state_dict.get("head.6.weight")
+        num_cls = int(out_w.shape[0]) if out_w is not None else len(SPEED_CLASSES)
+        self.has_reject = num_cls > len(SPEED_CLASSES)
+        self.model = SpeedNet(num_classes=num_cls)
         self.model.load_state_dict(state_dict)
         self.model.to(self.device)
         self.model.eval()

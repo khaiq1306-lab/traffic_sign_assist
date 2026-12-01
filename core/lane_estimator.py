@@ -26,25 +26,32 @@ class LaneEstimator:
         roi_top: float = 0.55,
         center_ratio: float = 0.5,
         min_steepness: float = 0.22,
-        cluster_ratio: float = 0.07,
+        cluster_ratio: float = 0.15,
         max_lines_per_side: int = 5,
         proc_width: int = 640,
+        roi_bottom: float = 1.0,
     ):
         """roi_top: phần trên khung (tỉ lệ) bị bỏ qua (trời, biển báo);
+        roi_bottom: phần dưới khung từ tỉ lệ này trở xuống bị bỏ qua (nắp capo / taplo xe che);
         center_ratio: vị trí tâm xe theo chiều ngang ảnh (0.5 = camera đặt giữa xe);
         min_steepness: |dy|/độ dài tối thiểu của đoạn vạch (loại vạch gần nằm ngang);
-        cluster_ratio: khoảng cách x_bottom (tỉ lệ bề rộng) để gộp các đoạn vào cùng một vạch."""
+        cluster_ratio: khoảng cách x tại mép dưới ROI (tỉ lệ bề rộng) để gộp các đoạn vào cùng một vạch."""
         self.roi_top = roi_top
+        self.roi_bottom = max(roi_top + 0.05, min(1.0, roi_bottom))
         self.center_ratio = center_ratio
         self.min_steepness = min_steepness
         self.cluster_ratio = cluster_ratio
         self.max_lines_per_side = max_lines_per_side
         self.proc_width = proc_width
-        self.last_boundaries: list[float] = []  # x_bottom (pixel khung gốc) của các vạch, để vẽ debug
+        self.last_boundaries: list[float] = []  # x tại mép dưới ROI (pixel khung gốc), để vẽ debug
+        self.last_ref_y: float | None = None     # hàng y (pixel khung gốc) dùng để đo các vạch
 
     def _marking_mask(self, roi: np.ndarray) -> np.ndarray:
         hls = cv2.cvtColor(roi, cv2.COLOR_BGR2HLS)
-        white = cv2.inRange(hls, (0, 185, 0), (180, 255, 255))
+        # Ngưỡng trắng thích nghi theo độ sáng mặt đường (video mờ sương / ngược sáng mặt đường sáng)
+        l_med = float(np.median(hls[..., 1]))
+        thr = int(min(205, max(150, l_med + 45)))
+        white = cv2.inRange(hls, (0, thr, 0), (180, 255, 255))
         yellow = cv2.inRange(hls, (12, 70, 80), (38, 220, 255))
         mask = cv2.bitwise_or(white, yellow)
         return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
@@ -55,9 +62,11 @@ class LaneEstimator:
         H0, W0 = frame.shape[:2]
         scale = min(1.0, self.proc_width / float(W0))
         img = cv2.resize(frame, (int(W0 * scale), int(H0 * scale))) if scale < 1.0 else frame
-        H, W = img.shape[:2]
-        y0 = int(H * self.roi_top)
-        roi = img[y0:]
+        Hf, W = img.shape[:2]
+        y0 = int(Hf * self.roi_top)
+        H = int(Hf * self.roi_bottom)  # hàng tham chiếu = mép dưới vùng mặt đường nhìn thấy
+        self.last_ref_y = H / scale
+        roi = img[y0:H]
         if roi.size == 0:
             return None
         mask = self._marking_mask(roi)

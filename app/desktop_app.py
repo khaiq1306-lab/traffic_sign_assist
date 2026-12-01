@@ -31,6 +31,7 @@ from core.lane_viz import draw_lane_overlay, lane_text
 from core.prohibition import GROUP_LABEL
 from core.runner import Runner
 from core.sources.manual_speed_source import ManualSpeedSource
+from core.vehicle_speed import VEHICLE_TYPES, format_vehicle_limits
 from core.voice_alert import VoiceNotifier
 from scripts.realtime_demo import annotate_frame
 
@@ -49,9 +50,9 @@ BTN_STYLES = {  # (nền, nền hover, chữ)
     "danger": ("#B91C1C", "#DC2626", "#FFFFFF"),
     "ghost": ("#1C2633", "#26344A", C["text"]),
 }
-LEFT_COL_W = 380
-TABLET_W, TABLET_H = 330, 300
-PEDAL_W, PEDAL_H = 160, 130
+LEFT_COL_W = 356
+TABLET_W, TABLET_H = 352, 292
+PEDAL_W, PEDAL_H = 171, 114
 PEDAL_PRESS_SPEED, PEDAL_RELEASE_SPEED = 9.0, 6.0  # tốc độ lún/nhả hình bàn đạp (1/s)
 CARD_FADE_MS = 350   # thời gian chuyển màu thẻ
 CARD_TINT = 0.14     # mức pha màu nhấn vào nền thẻ
@@ -369,12 +370,12 @@ class MetricCard(tk.Frame):  # [MỚI] thẻ số liệu có chuyển màu mư�
         self.bar.pack(side="left", fill="y")
         self.body = tk.Frame(self, bg=bg)
         self.body.pack(side="left", fill="both", expand=True)
-        self.title_lbl = tk.Label(self.body, text=title.upper(), font=(FONT, 9, "bold"), fg=C["dim"],
+        self.title_lbl = tk.Label(self.body, text=title.upper(), font=(FONT, 8, "bold"), fg=C["dim"],
                                   bg=bg, anchor="w")
-        self.title_lbl.pack(fill="x", padx=(12, 10), pady=(8, 0))
-        self.value_lbl = tk.Label(self.body, text="--", font=(FONT, 20, "bold"), fg=self._fg,
+        self.title_lbl.pack(fill="x", padx=(12, 10), pady=(6, 0))
+        self.value_lbl = tk.Label(self.body, text="--", font=(FONT, 15, "bold"), fg=self._fg,
                                   bg=bg, anchor="w")
-        self.value_lbl.pack(fill="x", padx=(12, 10), pady=(0, 8))
+        self.value_lbl.pack(fill="x", padx=(12, 10), pady=(0, 6))
 
     def set(self, text: str, accent: str | None = None, fg: str | None = None) -> None:
         if self.value_lbl.cget("text") != text:
@@ -438,29 +439,29 @@ class PedalCanvas(tk.Canvas):  # [MỚI] bàn đạp có hiệu ứng lún
         round_rect(self, 3, 3, w - 3, h - 3, 14, fill=C["panel2"],
                    outline=_mix(C["border"], self.color, 0.7 * d), width=1)
         if self.kind == "brake":
-            pw, ph, top, n = 108, 54, 30, 5
+            pw, ph, top, n = 108, 46, 22, 5
         else:
-            pw, ph, top, n = 58, 70, 18, 7
+            pw, ph, top, n = 58, 56, 14, 6
         pw_d, ph_d = pw * (1 - 0.05 * d), ph * (1 - 0.10 * d)
-        y0 = top + 9 * d
+        y0 = top + 7 * d
         y1 = y0 + ph_d
         x0, x1 = cx - pw_d / 2, cx + pw_d / 2
-        self.create_line(cx, 8, cx, y0 + 6, width=7, fill="#3A4452", capstyle="round")
-        self.create_oval(cx - 6, 3, cx + 6, 15, fill="#4B5563", outline="")
-        sh = 6 * (1 - d) + 1
+        self.create_line(cx, 7, cx, y0 + 5, width=7, fill="#3A4452", capstyle="round")
+        self.create_oval(cx - 5, 3, cx + 5, 13, fill="#4B5563", outline="")
+        sh = 5 * (1 - d) + 1
         self.create_oval(x0 + 6, y1 - 2, x1 - 6, y1 + sh + 3, fill="#05080B", outline="")
         round_rect(self, x0, y0, x1, y1, 9, fill=_mix("#2F3946", self.color, 0.2 * d),
                    outline=_mix("#465364", self.color, 0.9 * d), width=2 if d > 0.05 else 1)
         for i in range(n):
-            y = y0 + 9 + i * (ph_d - 18) / (n - 1)
+            y = y0 + 8 + i * (ph_d - 16) / (n - 1)
             self.create_line(x0 + 9, y, x1 - 9, y, fill="#1A212B", width=3)
             self.create_line(x0 + 9, y + 2, x1 - 9, y + 2, fill="#3B4656", width=1)
         self.create_line(x0 + 10, y0 + 3, x1 - 10, y0 + 3, fill="#66727F", width=1)
         label = "PHANH" if self.kind == "brake" else "GA"
         hint = "S · ↓ · Space" if self.kind == "brake" else "W · ↑"
-        self.create_text(cx, h - 22, text=label, font=(FONT, 11, "bold"),
+        self.create_text(cx, h - 25, text=label, font=(FONT, 10, "bold"),
                          fill=self.color if d > 0.05 else C["text"])
-        self.create_text(cx, h - 8, text=hint, font=(FONT, 8), fill=C["dim"])
+        self.create_text(cx, h - 11, text=hint, font=(FONT, 8), fill=C["dim"])
 
 
 class TabletCanvas(tk.Canvas):  # [MỚI] tablet ô tô góc dưới trái
@@ -594,28 +595,28 @@ class TabletCanvas(tk.Canvas):  # [MỚI] tablet ô tô góc dưới trái
                       "hold": ("● GIỮ", C["accent"])}.get(mode, ("TRÔI", C["muted"]))
         c.create_text(cx, cy + 40, text=mtxt, font=(FONT, 8, "bold"), fill=mcol)
         # giới hạn hiện hành
-        rx0, rx1 = 172, sx1 - 10
+        rx0, rx1 = 174, sx1 - 10
         if limit:
-            draw_sign(c, rx0 + 22, 74, 21, "speed_limit", limit)
+            draw_sign(c, rx0 + 22, 72, 21, "speed_limit", limit)
         else:
-            c.create_oval(rx0 + 2, 54, rx0 + 42, 94, outline=C["muted"], width=3)
-            c.create_text(rx0 + 22, 74, text="--", font=(FONT, 10, "bold"), fill=C["muted"])
-        c.create_text(rx0 + 50, 64, text=getattr(self, "_lane_tag", "") or "GIỚI HẠN", anchor="w",
+            c.create_oval(rx0 + 2, 52, rx0 + 42, 92, outline=C["muted"], width=3)
+            c.create_text(rx0 + 22, 72, text="--", font=(FONT, 10, "bold"), fill=C["muted"])
+        c.create_text(rx0 + 50, 62, text=getattr(self, "_lane_tag", "") or "GIỚI HẠN", anchor="w",
                       font=(FONT, 8, "bold"), fill=C["accent"] if getattr(self, "_lane_tag", "") else C["dim"])
-        c.create_text(rx0 + 50, 84, text=f"{limit} km/h" if limit else "-- km/h", anchor="w",
+        c.create_text(rx0 + 50, 82, text=f"{limit} km/h" if limit else "-- km/h", anchor="w",
                       font=(FONT, 13, "bold"), fill=C["text"] if limit else C["muted"])
         # ô biển cấm vừa phát hiện + khay 4 biển cấm thu nhỏ ở dưới (mất dần theo thời gian)
-        bx0, by0, bx1, by1 = rx0, 102, rx1, 234
+        bx0, by0, bx1, by1 = rx0, 99, rx1, 229
         bcx = (bx0 + bx1) / 2
-        sep_y = by0 + 92  # đường ngăn giữa biển chính ở trên và khay 4 biển thu nhỏ ở dưới
+        sep_y = by0 + 90  # đường ngăn giữa biển chính ở trên và khay 4 biển thu nhỏ ở dưới
         if p is not None:
             key, param, name, _group, _t = p
             fill = "#3A0C16" if blink == 1 else "#1A0A10"
             outline = C["prohib"] if blink in (1, 2) else "#4A1622"
             round_rect(c, bx0, by0, bx1, by1, 10, fill=fill, outline=outline, width=3 if blink != 2 else 2)
             c.create_text(bcx, by0 + 10, text="BIỂN CẤM VỪA PHÁT HIỆN", font=(FONT, 7, "bold"), fill=C["prohib"])
-            draw_sign(c, bcx, by0 + 38, 21, key, param)
-            c.create_text(bcx, by0 + 62, text=name, width=bx1 - bx0 - 10, font=(FONT, 7, "bold"),
+            draw_sign(c, bcx, by0 + 37, 20, key, param)
+            c.create_text(bcx, by0 + 60, text=name, width=bx1 - bx0 - 10, font=(FONT, 7, "bold"),
                           fill=C["text"], justify="center", anchor="n")
             fr = max(0.0, rem / (PROHIB_SHOW_S * 10))
             c.create_line(bx0 + 10, sep_y - 4, bx0 + 10 + (bx1 - bx0 - 20) * fr, sep_y - 4,
@@ -623,15 +624,16 @@ class TabletCanvas(tk.Canvas):  # [MỚI] tablet ô tô góc dưới trái
         else:
             round_rect(c, bx0, by0, bx1, by1, 10, fill="#0B1118", outline="#1A2431", width=1)
             c.create_text(bcx, by0 + 10, text="BIỂN CẤM VỪA PHÁT HIỆN", font=(FONT, 7, "bold"), fill=C["muted"])
-            c.create_oval(bcx - 19, by0 + 19, bcx + 19, by0 + 57, outline="#243042", width=3)
-            c.create_text(bcx, by0 + 38, text="—", font=(FONT, 11, "bold"), fill=C["muted"])
-            c.create_text(bcx, by0 + 70, text="Chưa có biển cấm", font=(FONT, 8), fill=C["muted"])
+            c.create_oval(bcx - 18, by0 + 19, bcx + 18, by0 + 55, outline="#243042", width=3)
+            c.create_text(bcx, by0 + 37, text="—", font=(FONT, 11, "bold"), fill=C["muted"])
+            c.create_text(bcx, by0 + 68, text="Chưa có biển cấm", font=(FONT, 8), fill=C["muted"])
 
         # Khay 4 biển cấm đã phát hiện thu nhỏ ngay bên dưới (mất dần theo thời gian)
         c.create_line(bx0 + 8, sep_y, bx1 - 8, sep_y, fill="#1A2431", width=1)
         slot_cy = (sep_y + by1 - 6) / 2
+        slot_step = (bx1 - bx0 - 12) / PROHIB_HIST_MAX
         for i in range(PROHIB_HIST_MAX):
-            scx = bx0 + 20 + i * 31
+            scx = bx0 + 6 + slot_step * (i + 0.5)
             if i < len(self._prohib_hist):
                 h_key, h_param, _h_name, _h_group, h_t = self._prohib_hist[i]
                 life = max(0.0, min(1.0, 1.0 - (now - h_t) / PROHIB_HIST_S))
@@ -646,7 +648,7 @@ class TabletCanvas(tk.Canvas):  # [MỚI] tablet ô tô góc dưới trái
                 c.create_oval(scx - 10, slot_cy - 10, scx + 10, slot_cy + 10,
                               outline="#16202C", width=1)
         # dải cảnh báo
-        x0, x1, y0, y1 = sx0 + 10, sx1 - 10, 240, 274
+        x0, x1, y0, y1 = sx0 + 10, sx1 - 10, 236, 268
         over = max(0.0, speed - limit) if limit else 0.0
         if not running:
             col, fill, fg, text = C["muted"], "#0E151E", C["dim"], "●  Chưa chạy — bấm ▶ Chạy"
@@ -678,8 +680,8 @@ class MessageLog(tk.Frame):  # [MỚI] khung thông báo dạng message
             tk.Label(head, text=f"● {txt}", font=(FONT, 8), fg=col, bg=C["panel"]).pack(side="left", padx=(10, 0))
         FlatButton(head, "Xoá", self.clear, "ghost", small=True).pack(side="right")
         body = tk.Frame(self, bg=C["field"])
-        body.pack(fill="both", expand=True, padx=12, pady=(0, 10))
-        self.text = tk.Text(body, height=7, bg=C["field"], fg=C["text"], font=(FONT_MONO, 10), relief="flat",
+        body.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        self.text = tk.Text(body, height=5, bg=C["field"], fg=C["text"], font=(FONT_MONO, 10), relief="flat",
                             bd=0, wrap="word", state="disabled", padx=10, pady=6, highlightthickness=0,
                             insertbackground=C["text"], selectbackground="#1E3A5F", spacing1=2, spacing3=2)
         sb = ttk.Scrollbar(body, orient="vertical", command=self.text.yview, style="Dark.Vertical.TScrollbar")
@@ -761,15 +763,15 @@ class DesktopApp:
 
         # --- header ---
         header = tk.Frame(root, bg=C["bg"])
-        header.grid(row=0, column=0, sticky="ew", padx=16, pady=(12, 4))
-        logo = tk.Canvas(header, width=38, height=38, bg=C["bg"], highlightthickness=0)
+        header.grid(row=0, column=0, sticky="ew", padx=16, pady=(8, 2))
+        logo = tk.Canvas(header, width=34, height=34, bg=C["bg"], highlightthickness=0)
         logo.pack(side="left")
-        draw_sign(logo, 19, 19, 17, "speed_limit", 60)
-        tk.Label(header, text="SPEED SIGN ASSIST", font=(FONT, 16, "bold"), fg=C["text"],
+        draw_sign(logo, 17, 17, 15, "speed_limit", 60)
+        tk.Label(header, text="SPEED SIGN ASSIST", font=(FONT, 15, "bold"), fg=C["text"],
                  bg=C["bg"]).pack(side="left", padx=(10, 8))
         tk.Label(header, text="Desktop • Nhận diện biển báo thời gian thực", font=(FONT, 10),
-                 fg=C["dim"], bg=C["bg"]).pack(side="left", pady=(4, 0))
-        self.clock_lbl = tk.Label(header, text="", font=(FONT, 13, "bold"), fg=C["text"], bg=C["bg"])
+                 fg=C["dim"], bg=C["bg"]).pack(side="left", pady=(3, 0))
+        self.clock_lbl = tk.Label(header, text="", font=(FONT, 12, "bold"), fg=C["text"], bg=C["bg"])
         self.clock_lbl.pack(side="right")
         self.chip = tk.Label(header, text="●  CHỜ", font=(FONT, 9, "bold"), fg=C["dim"], bg=C["panel2"],
                              padx=10, pady=3)
@@ -777,26 +779,26 @@ class DesktopApp:
 
         # --- thanh điều khiển ---
         ctrl = tk.Frame(root, bg=C["panel"], highlightthickness=1, highlightbackground=C["border"])
-        ctrl.grid(row=1, column=0, sticky="ew", padx=16, pady=6)
+        ctrl.grid(row=1, column=0, sticky="ew", padx=16, pady=4)
         ctrl.columnconfigure(1, weight=1)
         lab = dict(font=(FONT, 10), fg=C["dim"], bg=C["panel"])
         tk.Label(ctrl, text="Nguồn (để trống = webcam):", **lab).grid(row=0, column=0, sticky="w",
-                                                                       padx=(14, 8), pady=(10, 4))
+                                                                       padx=(14, 8), pady=(7, 3))
         self.src_var = tk.StringVar(value=cfg["simulation"].get("video", ""))
         tk.Entry(ctrl, textvariable=self.src_var, font=(FONT, 10), bg=C["field"], fg=C["text"],
                  insertbackground=C["text"], relief="flat", highlightthickness=1,
                  highlightbackground=C["border"], highlightcolor=C["accent"]).grid(
-            row=0, column=1, sticky="ew", ipady=5, pady=(10, 4))
+            row=0, column=1, sticky="ew", ipady=4, pady=(7, 3))
         FlatButton(ctrl, "Chọn file video...", self._browse, "ghost").grid(row=0, column=2, padx=(8, 0),
-                                                                          pady=(10, 4))
+                                                                          pady=(7, 3))
         self.btn_start = FlatButton(ctrl, "▶ Chạy", self.start, "primary")
-        self.btn_start.grid(row=0, column=3, padx=(8, 0), pady=(10, 4))
+        self.btn_start.grid(row=0, column=3, padx=(8, 0), pady=(7, 3))
         self.btn_stop = FlatButton(ctrl, "⏹ Dừng", self.stop, "danger")
-        self.btn_stop.grid(row=0, column=4, padx=(8, 14), pady=(10, 4))
+        self.btn_stop.grid(row=0, column=4, padx=(8, 14), pady=(7, 3))
         self.btn_stop.set_enabled(False)
 
         tk.Label(ctrl, text="Tốc độ đặt tay (km/h):", **lab).grid(row=1, column=0, sticky="w",
-                                                                   padx=(14, 8), pady=(4, 10))
+                                                                   padx=(14, 8), pady=(2, 4))
         self.speed_var = tk.DoubleVar(value=0)
         # [SỬA] slider nối với SpeedSim (2 chiều) thay vì set thẳng ManualSpeedSource
         self.speed_scale = tk.Scale(ctrl, from_=0, to=SIM_MAX_SPEED, orient="horizontal", resolution=1,
@@ -804,15 +806,15 @@ class DesktopApp:
                                     bg=C["panel"], fg=C["text"], troughcolor=C["field"],
                                     activebackground=C["accent"], highlightthickness=0, bd=0,
                                     sliderrelief="flat", sliderlength=24, width=12, takefocus=0)
-        self.speed_scale.grid(row=1, column=1, sticky="ew", pady=(4, 10))
+        self.speed_scale.grid(row=1, column=1, sticky="ew", pady=(2, 4))
         self.speed_scale.bind("<ButtonPress-1>", lambda e: self._set_slider_held(True))
         self.speed_scale.bind("<ButtonRelease-1>", lambda e: self._set_slider_held(False))
         self.speed_val_lbl = tk.Label(ctrl, text="0 km/h", font=(FONT, 12, "bold"), fg=C["accent"],
                                       bg=C["panel"], width=8)
-        self.speed_val_lbl.grid(row=1, column=2, pady=(4, 10))
+        self.speed_val_lbl.grid(row=1, column=2, pady=(2, 4))
         self.cruise_var = tk.BooleanVar(value=False)
         opt_row = tk.Frame(ctrl, bg=C["panel"])
-        opt_row.grid(row=1, column=3, columnspan=2, sticky="w", padx=(8, 14), pady=(4, 10))
+        opt_row.grid(row=1, column=3, columnspan=2, sticky="w", padx=(8, 14), pady=(2, 4))
         tk.Checkbutton(opt_row, text="Giữ tốc độ", variable=self.cruise_var, font=(FONT, 9),
                        fg=C["dim"], bg=C["panel"], activebackground=C["panel"], activeforeground=C["text"],
                        selectcolor=C["field"], highlightthickness=0, bd=0, takefocus=0).pack(side="left")
@@ -822,65 +824,87 @@ class DesktopApp:
                        activeforeground=C["text"], selectcolor=C["field"],
                        highlightthickness=0, bd=0, takefocus=0).pack(side="left", padx=(12, 0))
 
-        # [MỚI] chọn làn đang chạy cho giới hạn tốc độ theo làn (bảng P.127b)
-        tk.Label(ctrl, text="Làn xe (phím 0-6):", **lab).grid(row=2, column=0, sticky="w",
-                                                              padx=(14, 8), pady=(0, 10))
+        # [MỚI] chọn làn đang chạy + loại phương tiện của người lái (trên cùng 1 hàng gọn, 0px tăng chiều cao)
+        tk.Label(ctrl, text="Làn (0-6) & Loại xe:", **lab).grid(row=2, column=0, sticky="w",
+                                                                padx=(14, 8), pady=(0, 7))
         lane_row = tk.Frame(ctrl, bg=C["panel"])
-        lane_row.grid(row=2, column=1, columnspan=4, sticky="w", pady=(0, 10))
+        lane_row.grid(row=2, column=1, columnspan=4, sticky="w", pady=(0, 7))
         self.lane_btns: dict[int | None, FlatButton] = {}
         self.lane_btns[None] = FlatButton(lane_row, "Tự động", lambda: self._set_lane(None), "primary", small=True)
-        self.lane_btns[None].pack(side="left", padx=(0, 6))
+        self.lane_btns[None].pack(side="left", padx=(0, 4))
         for i in range(1, MAX_LANE_BUTTONS + 1):
-            b = FlatButton(lane_row, f"Làn {i}", lambda i=i: self._set_lane(i), "ghost", small=True)
-            b.pack(side="left", padx=(0, 6))
+            b = FlatButton(lane_row, f"L{i}", lambda i=i: self._set_lane(i), "ghost", small=True)
+            b.pack(side="left", padx=(0, 4))
             self.lane_btns[i] = b
-        self.lane_lbl = tk.Label(lane_row, text="Chưa gặp bảng tốc độ theo làn", font=(FONT, 9),
+
+        tk.Label(lane_row, text="│ Xe:", font=(FONT, 9), fg=C["muted"], bg=C["panel"]).pack(side="left", padx=(6, 4))
+        default_vtype = str((cfg.get("vehicle") or {}).get("type", "car"))
+        self.vehicle_type: str = default_vtype if default_vtype in VEHICLE_TYPES else "car"
+        self.veh_btns: dict[str, FlatButton] = {}
+        for vk, vlabel in VEHICLE_TYPES.items():
+            kind = "primary" if vk == self.vehicle_type else "ghost"
+            vb = FlatButton(lane_row, vlabel, lambda k=vk: self._set_vehicle(k), kind, small=True)
+            vb.pack(side="left", padx=(0, 4))
+            self.veh_btns[vk] = vb
+
+        self.lane_lbl = tk.Label(lane_row, text="Tự nhận diện theo làn / phương tiện", font=(FONT, 9),
                                  fg=C["dim"], bg=C["panel"])
-        self.lane_lbl.pack(side="left", padx=(10, 0))
+        self.lane_lbl.pack(side="left", padx=(8, 0))
         self.manual_lane: int | None = None
         self._prev_lane_key = None
+        self._prev_veh_key = None
 
-        # --- khung chính: trái cố định, phải co giãn ---
+        # --- khung chính: trái cố định (Tablet HMI + Bàn đạp), phải co giãn (3 Thẻ số liệu + Video + Log) ---
         main = tk.Frame(root, bg=C["bg"])
-        main.grid(row=2, column=0, sticky="nsew", padx=16, pady=(6, 14))
+        main.grid(row=2, column=0, sticky="nsew", padx=16, pady=(4, 12))
         main.columnconfigure(0, minsize=LEFT_COL_W, weight=0)
         main.columnconfigure(1, weight=1)
         main.rowconfigure(0, weight=1)
+
         left = tk.Frame(main, bg=C["bg"], width=LEFT_COL_W)
         left.grid(row=0, column=0, sticky="ns")
-        left.pack_propagate(False)
-        right = tk.Frame(main, bg=C["bg"])
-        right.grid(row=0, column=1, sticky="nsew", padx=(14, 0))
-        right.rowconfigure(0, weight=1)
-        right.columnconfigure(0, weight=1)
+        left.columnconfigure(0, weight=1)
+        left.rowconfigure(2, weight=1)
 
-        self.m_limit = MetricCard(left, "Giới hạn tốc độ", C["muted"])
-        self.m_limit.pack(fill="x", pady=(0, 8))
-        self.m_level = MetricCard(left, "Mức cảnh báo", C["muted"])
-        self.m_level.pack(fill="x", pady=(0, 8))
-        self.m_score = MetricCard(left, "Điểm tài xế", C["muted"])
-        self.m_score.pack(fill="x", pady=(0, 6))
-        self.status = tk.Label(left, text="Sẵn sàng — giữ GA/PHANH bằng chuột hoặc phím ↑/W, ↓/S/Space.",
-                               anchor="w", justify="left", wraplength=LEFT_COL_W - 8, font=(FONT, 9),
-                               fg=C["dim"], bg=C["bg"])
-        self.status.pack(fill="x", pady=(0, 4))
+        self.tablet = TabletCanvas(left, al.get("warn_ratio", 0.9), al.get("level3_over_kmh", 10), SIM_MAX_SPEED)
+        self.tablet.grid(row=0, column=0, sticky="n", pady=(0, 8))
+
         pedals = tk.Frame(left, bg=C["bg"])
-        pedals.pack(side="bottom", pady=(8, 0))
+        pedals.grid(row=1, column=0, sticky="n", pady=(0, 8))
         self.pedal_brake = PedalCanvas(pedals, "brake", self._on_pedal_mouse)
         self.pedal_brake.pack(side="left")
         self.pedal_gas = PedalCanvas(pedals, "gas", self._on_pedal_mouse)
         self.pedal_gas.pack(side="left", padx=(10, 0))
-        self.tablet = TabletCanvas(left, al.get("warn_ratio", 0.9), al.get("level3_over_kmh", 10), SIM_MAX_SPEED)
-        self.tablet.pack(side="bottom")
+
+        self.status = tk.Label(left, text="Sẵn sàng — giữ GA/PHANH bằng chuột hoặc phím ↑/W, ↓/S/Space.",
+                               anchor="nw", justify="left", wraplength=LEFT_COL_W - 8, font=(FONT, 9),
+                               fg=C["dim"], bg=C["bg"])
+        self.status.grid(row=2, column=0, sticky="new")
+
+        right = tk.Frame(main, bg=C["bg"])
+        right.grid(row=0, column=1, sticky="nsew", padx=(14, 0))
+        right.rowconfigure(1, weight=1)
+        right.columnconfigure(0, weight=1)
+
+        cards = tk.Frame(right, bg=C["bg"])
+        cards.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        for ci in range(3):
+            cards.columnconfigure(ci, weight=1, uniform="mcard")
+        self.m_limit = MetricCard(cards, "Giới hạn tốc độ", C["muted"])
+        self.m_limit.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        self.m_level = MetricCard(cards, "Mức cảnh báo", C["muted"])
+        self.m_level.grid(row=0, column=1, sticky="ew", padx=6)
+        self.m_score = MetricCard(cards, "Điểm tài xế", C["muted"])
+        self.m_score.grid(row=0, column=2, sticky="ew", padx=(6, 0))
 
         self.video_box = tk.Frame(right, bg="#000000", highlightthickness=1, highlightbackground=C["border"])
-        self.video_box.grid(row=0, column=0, sticky="nsew")
+        self.video_box.grid(row=1, column=0, sticky="nsew")
         self.video_box.pack_propagate(False)
         self.video_label = tk.Label(self.video_box, text="Chưa chạy — chọn nguồn rồi bấm ▶ Chạy",
                                     bg="#000000", fg=C["dim"], font=(FONT, 13))
         self.video_label.pack(fill="both", expand=True)
         self.log = MessageLog(right)
-        self.log.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+        self.log.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         self.alert_text = self.log.text  # tên cũ vẫn trỏ tới Text của khung thông báo
 
         # [MỚI] phím + chống kẹt
@@ -941,6 +965,23 @@ class DesktopApp:
             self.runner.set_manual_lane(lane)
         self.log.add("Chọn làn: tự động (theo vạch kẻ đường)" if lane is None
                      else f"Chọn làn tay: làn {lane} (tính từ trái)", "info")
+
+    def _set_vehicle(self, vtype: str) -> None:
+        """Chọn loại phương tiện đang lái để áp đúng giới hạn khi gặp biển phân theo phương tiện."""
+        if vtype == self.vehicle_type or vtype not in VEHICLE_TYPES:
+            return
+        self.vehicle_type = vtype
+        for k, b in self.veh_btns.items():
+            kind = "primary" if k == vtype else "ghost"
+            bg, hover, fg = BTN_STYLES[kind]
+            b._bg, b._hover = bg, hover
+            b.config(bg=bg, fg=fg, activebackground=hover)
+        if self.runner is not None:
+            self.runner.set_vehicle_type(vtype)
+            self._last_state = self.runner._engine.state()
+            self._log_state_changes(self._last_state)
+            self.voice.update(self._last_state)
+        self.log.add(f"Đã chọn loại phương tiện: {VEHICLE_TYPES[vtype]}", "info")
 
     def _on_voice_toggle(self) -> None:
         on = bool(self.voice_var.get())
@@ -1006,6 +1047,8 @@ class DesktopApp:
         if st is not None and getattr(st, "lane_limits", None):
             n = len(st.lane_limits)
             lane_tag = f"LÀN {st.ego_lane}/{n}" if st.ego_lane else f"THEO LÀN ({n})"
+        elif st is not None and getattr(st, "vehicle_limits", None):
+            lane_tag = VEHICLE_TYPES.get(st.vehicle_type, "THEO XE").upper()
         self.tablet.render(now, v, st.limit if st else None, st.level if (st and self.running) else 0,
                            self.running, self.sim.mode, lane_tag)
         clock = time.strftime("%H:%M:%S")
@@ -1072,7 +1115,9 @@ class DesktopApp:
             self.runner = None
             return
         self.runner.set_manual_lane(self.manual_lane)
+        self.runner.set_vehicle_type(self.vehicle_type)
         self._prev_lane_key = None
+        self._prev_veh_key = None
         self.voice.reset()
         self.tablet.clear_prohibitions()
         self.running = True
@@ -1196,10 +1241,13 @@ class DesktopApp:
             lim_txt += f"  • làn {st.ego_lane}/{len(st.lane_limits)}"
         elif st.lane_limits:
             lim_txt += "  • chưa rõ làn"
+        elif st.vehicle_limits:
+            lim_txt += f"  • {VEHICLE_TYPES.get(st.vehicle_type, st.vehicle_type)}"
         self.m_limit.set(lim_txt, accent=C["accent"] if st.limit else C["muted"])
-        ltxt = lane_text(st) or "Chưa gặp bảng tốc độ theo làn"
+        ltxt = lane_text(st) or "Tự nhận diện theo làn / phương tiện"
+        has_special = bool(st.lane_limits or st.vehicle_limits)
         if self.lane_lbl.cget("text") != ltxt:
-            self.lane_lbl.config(text=ltxt, fg=C["accent"] if st.lane_limits else C["dim"])
+            self.lane_lbl.config(text=ltxt, fg=C["accent"] if has_special else C["dim"])
         self.m_level.set(f"{st.level} — {LEVEL_TEXT[st.level]}", accent=LEVEL_HEX[st.level], fg=LEVEL_HEX[st.level])
         self.m_score.set(f"{st.score}/100", accent=self._score_color(st.score))
         speed_txt = f"{st.speed:.0f} km/h" if st.speed is not None else "--"
@@ -1225,6 +1273,22 @@ class DesktopApp:
             elif self._prev_lane_key is not None:
                 self.log.add("Hết bảng tốc độ theo làn — dùng biển giới hạn chung", "info")
             self._prev_lane_key = lane_key
+            self._prev_limit = st.limit
+        veh_key = (tuple(st.vehicle_limits.items()), st.vehicle_type, st.limit) if st.vehicle_limits else None
+        if veh_key != self._prev_veh_key:
+            if veh_key is not None:
+                prev_vmap = self._prev_veh_key[0] if self._prev_veh_key else None
+                if veh_key[0] != prev_vmap:
+                    self.log.add(f"Biển tốc độ theo phương tiện: {format_vehicle_limits(st.vehicle_limits)} km/h",
+                                 "info")
+                vname = VEHICLE_TYPES.get(st.vehicle_type, st.vehicle_type)
+                if st.limit is not None:
+                    self.log.add(f"Áp dụng cho {vname} — giới hạn {st.limit} km/h", "info")
+                else:
+                    self.log.add(f"Biển phụ không giới hạn riêng cho {vname}", "info")
+            elif self._prev_veh_key is not None and not st.lane_limits:
+                self.log.add("Hết biển tốc độ theo phương tiện — dùng giới hạn chung", "info")
+            self._prev_veh_key = veh_key
             self._prev_limit = st.limit
         if st.limit and st.limit != self._prev_limit:
             self.log.add(f"Giới hạn tốc độ mới: {st.limit} km/h", "info")
@@ -1268,8 +1332,13 @@ class DesktopApp:
 def main() -> None:
     cfg = load_config(os.environ.get("SSA_CONFIG", "config.yaml"))
     root = tk.Tk()
-    root.geometry("1600x1000")
-    root.minsize(1200, 920)
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    win_w = min(1540, max(1060, sw - 48))
+    win_h = min(940, max(650, sh - 76))
+    pos_x = max(0, (sw - win_w) // 2)
+    pos_y = max(0, (sh - win_h) // 3)
+    root.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
+    root.minsize(1060, min(650, sh - 80))
     DesktopApp(root, cfg)
     root.mainloop()
 

@@ -17,8 +17,9 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from core.messages import Detection, LaneInfo
+from core.vehicle_speed import is_vehicle_subplate
 
-DEFAULT_BOARD_CLASSES = ("P.127b", "P.127c", "lane_speed_board")
+DEFAULT_BOARD_CLASSES = ("R.415a", "P.127b", "P.127c", "lane_speed_board")
 
 
 @dataclass
@@ -98,8 +99,11 @@ def find_lane_boards(
     - khoảng hở ngang tới biển kế bên <= gap_ratio * chiều rộng trung bình (đứng sát nhau).
     Một biển đơn lẻ hoặc 2 biển cách xa nhau (vd 2 biển giống nhau ở 2 bên đường) KHÔNG phải bảng.
     """
+    member_floor = min(conf_threshold, 0.42)
     speed = [d for d in detections
-             if d.conf >= conf_threshold and _speed_of(d, classes) is not None]
+             if d.conf >= member_floor
+             and _speed_of(d, classes) is not None
+             and not is_vehicle_subplate(d.sub_plate)]
     speed = _dedup(speed)
     boards: list[LaneBoard] = []
     used: set[int] = set()
@@ -113,7 +117,7 @@ def find_lane_boards(
         inside = [d for d in speed if id(d) not in used
                   and x1 - mx <= _center(d.bbox)[0] <= x2 + mx
                   and y1 - my <= _center(d.bbox)[1] <= y2 + my]
-        if len(inside) >= min_lanes:
+        if len(inside) >= min_lanes and max(d.conf for d in inside) >= conf_threshold:
             # bảng nhiều hàng (P.127c theo loại xe): lấy hàng trên cùng (thường là ô tô con)
             rows = _group_chains(inside, y_tol, size_tol, gap_ratio=1e9)
             row = min(rows, key=lambda r: _center(_union_bbox(r))[1]) if rows else inside
@@ -124,10 +128,10 @@ def find_lane_boards(
                 board.bbox = b.bbox
                 boards.append(board)
 
-    # 2) gom ngầm: các biển thẳng hàng, cùng cỡ, sát nhau
+    # 2) gom ngầm: các biển thẳng hàng, cùng cỡ, sát nhau (ít nhất 1 biển đạt conf_threshold)
     rest = [d for d in speed if id(d) not in used]
     for chain in _group_chains(rest, y_tol, size_tol, gap_ratio):
-        if min_lanes <= len(chain) <= max_lanes:
+        if min_lanes <= len(chain) <= max_lanes and max(d.conf for d in chain) >= conf_threshold:
             boards.append(_make_board(chain, classes))
     return boards
 
@@ -163,9 +167,11 @@ def _group_chains(dets: list[Detection], y_tol: float, size_tol: float,
 
 
 def _is_sub_board(sub: tuple, full: tuple) -> bool:
-    """sub là dãy con liên tiếp của full (bảng bị nhìn thiếu vài làn ở mép khung)."""
-    n, m = len(sub), len(full)
-    return n < m and any(full[i:i + n] == sub for i in range(m - n + 1))
+    """sub là dãy con (giữ thứ tự) của full: bảng bị nhìn thiếu vài ô (mép khung / YOLO bỏ sót 1 ô)."""
+    if len(sub) >= len(full):
+        return False
+    it = iter(full)
+    return all(any(v == f for f in it) for v in sub)
 
 
 class LaneBoardMemory:
@@ -205,6 +211,11 @@ class LaneBoardMemory:
             return False
         qualifying.sort(reverse=True)
         winner = qualifying[0][2]
+        # ưu tiên bảng đầy đủ hơn nếu bảng thắng phiếu chỉ là bảng bị thiếu ô của nó
+        for _, _, t in sorted(qualifying, key=lambda q: -q[1]):
+            if _is_sub_board(winner, t):
+                winner = t
+                break
         if winner == self._active:
             return False
         if self._active is not None and _is_sub_board(winner, self._active):
@@ -279,11 +290,19 @@ def resolve_lane_limit(
         idx = min(max(manual_lane, 1), n)
         return lane_limits[idx - 1], idx, "manual"
     if lane_info is not None:
+        l_cnt = lane_info.ego_from_left
+        r_cnt = lane_info.ego_from_right
+        # Khi cả hai bên đều thấy vạch phân làn nhưng tổng số vạch == n - 1: hai vạch mép ngoài
+        # cùng không sơn (lan can/vỉa hè) hoặc nằm ngoài góc nhìn hẹp -> l_cnt và r_cnt chính là
+        # số vạch phân làn nội bộ hai bên xe -> xe đang ở đúng làn l_cnt + 1 (= n - r_cnt).
+        if l_cnt is not None and r_cnt is not None and l_cnt + r_cnt == n - 1:
+            idx = min(max(l_cnt + 1, 1), n)
+            return lane_limits[idx - 1], idx, "auto"
         cands: list[int] = []
-        if lane_info.ego_from_left is not None:
-            cands.append(min(max(lane_info.ego_from_left, 1), n))
-        if lane_info.ego_from_right is not None:
-            cands.append(min(max(n - lane_info.ego_from_right + 1, 1), n))
+        if l_cnt is not None:
+            cands.append(min(max(l_cnt, 1), n))
+        if r_cnt is not None:
+            cands.append(min(max(n - r_cnt + 1, 1), n))
         if cands:
             idx = min(set(cands), key=lambda i: (lane_limits[i - 1], -i))
             return lane_limits[idx - 1], idx, "auto"

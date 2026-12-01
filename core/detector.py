@@ -28,11 +28,17 @@ class Detector:
         agnostic_nms: bool = True,
         speed_classifier_path: str | None = "training/runs/speed_classifier.pt",
         speed_classifier_min_prob: float = 0.65,
+        subplate_classifier_path: str | None = "training/runs/subplate_classifier.pt",
+        subplate_classifier_min_prob: float = 0.60,
         lane_estimator: dict | None = None,
         expand_lane_board: bool = False,
     ):
         import torch
         from ultralytics import YOLO  # import lười: engine thuần không cần ultralytics
+        if not os.path.exists(weights_path):
+            alt_w = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), weights_path)
+            if os.path.exists(alt_w):
+                weights_path = alt_w
         self._model = YOLO(weights_path)
         self._imgsz = imgsz
         self._iou = iou_threshold
@@ -73,6 +79,24 @@ class Detector:
                 except Exception:
                     self._speed_cls = None
 
+        # Tầng 2b: Bộ phân loại vùng dưới biển P.127* (phân biệt bảng làn xanh vs biển phụ phương tiện S.505a)
+        self._subplate_cls = None
+        if subplate_classifier_path:
+            sp_path = subplate_classifier_path
+            if not os.path.exists(sp_path):
+                alt_sp = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), sp_path)
+                if os.path.exists(alt_sp):
+                    sp_path = alt_sp
+            if os.path.exists(sp_path):
+                try:
+                    from core.subplate_classifier import SubPlateClassifier
+                    self._subplate_cls = SubPlateClassifier(
+                        sp_path,
+                        min_prob=subplate_classifier_min_prob,
+                    )
+                except Exception:
+                    self._subplate_cls = None
+
         # Ước lượng làn xe từ vạch kẻ đường (tùy chọn) -> gắn vào DetectionMsg.lane
         self._lane_est = None
         self._lane_every = 1
@@ -85,9 +109,12 @@ class Detector:
         self._expand_board = bool(expand_lane_board) and self._speed_cls is not None
 
     @property
-    def lane_boundaries(self) -> list[float]:
-        """x_bottom các vạch làn ước lượng ở khung gần nhất (để vẽ debug)."""
-        return list(self._lane_est.last_boundaries) if self._lane_est is not None else []
+    def lane_boundaries(self) -> list[tuple[float, float]]:
+        """(x, y) các vạch làn ước lượng ở khung gần nhất, đo tại mép dưới vùng mặt đường (để vẽ debug)."""
+        if self._lane_est is None:
+            return []
+        y = self._lane_est.last_ref_y
+        return [(x, y) for x in self._lane_est.last_boundaries] if y is not None else []
 
     @property
     def lane_center_ratio(self) -> float:
@@ -106,6 +133,8 @@ class Detector:
             imgsz=d.get("imgsz", 960),
             speed_classifier_path=d.get("speed_classifier", "training/runs/speed_classifier.pt"),
             speed_classifier_min_prob=float(d.get("speed_classifier_min_prob", 0.65)),
+            subplate_classifier_path=d.get("subplate_classifier", "training/runs/subplate_classifier.pt"),
+            subplate_classifier_min_prob=float(d.get("subplate_classifier_min_prob", 0.60)),
             lane_estimator=(lane.get("estimator") if lane_on else None),
             expand_lane_board=lane_on and lane.get("expand_board", False),
         )
@@ -159,34 +188,67 @@ class Detector:
     def detect(self, frame, frame_id: int, ts: float) -> DetectionMsg:
         if frame is None or getattr(frame, "size", 0) == 0:
             return DetectionMsg(ts=ts, frame_id=frame_id, detections=[])
+        # Với biển tốc độ trên bảng phân làn (vd 90 | 70 | 50), YOLO thường chia nhỏ xác suất giữa các
+        # lớp P.127* làm conf từng ô chỉ đạt ~0.15..0.40. Ta lấy ứng viên P.127* từ raw_conf rồi dùng
+        # Stage-2 SpeedSignClassifier (có lớp REJECT) + kiểm tra đồng hàng ngang để giữ đúng các ô bảng
+        # mà không làm tăng báo nhầm ở các biển khác.
+        raw_conf = min(self._conf, 0.14) if self._speed_cls is not None else self._conf
         results = self._model.predict(
             frame,
-            conf=self._conf,
+            conf=raw_conf,
             imgsz=self._imgsz,
             iou=self._iou,
             agnostic_nms=self._agnostic_nms,
             verbose=False,
         )
-        dets = []
+        raw_items = []
+        speed_bboxes = []
         for box in results[0].boxes:
             cid = int(box.cls[0])
             name, speed_value = self._classes.get(cid, (str(cid), None))
             conf = float(box.conf[0])
             x1, y1, x2, y2 = (int(v) for v in box.xyxy[0].tolist())
             bbox = (x1, y1, x2, y2)
+            if speed_value is None and conf < self._conf:
+                continue  # các biển không phải P.127* vẫn lọc nghiêm ngặt theo self._conf
+            raw_items.append((name, speed_value, conf, bbox))
+            if speed_value is not None:
+                speed_bboxes.append(bbox)
 
-            # Nếu là biển giới hạn tốc độ P.127* và có Stage-2 Classifier -> xác minh/sửa chữ số từ crop gốc.
-            if speed_value is not None and self._speed_cls is not None:
-                refined = self._speed_cls.classify_crop(frame, bbox)
-                if refined is not None:
-                    ref_name, ref_speed, ref_prob = refined
-                    if ref_name == name and ref_prob >= self._speed_cls.min_prob:
-                        # Stage-1 và Stage-2 đồng thuận -> hỗ trợ đẩy nhẹ conf cho biển ở xa
-                        conf = max(conf, 0.55 * conf + 0.45 * ref_prob)
-                    elif ref_name != name and ref_prob >= self._speed_cls.min_prob:
-                        # Stage-2 đọc rõ chữ số khác -> sửa nhãn số
-                        name = ref_name
-                        speed_value = ref_speed
+        dets = []
+        for name, speed_value, conf, bbox in raw_items:
+            if speed_value is not None:
+                has_sibling = _has_board_sibling(bbox, speed_bboxes)
+                if self._speed_cls is not None:
+                    refined = self._speed_cls.classify_crop(frame, bbox)
+                    if refined is not None:
+                        ref_name, ref_speed, ref_prob = refined
+                        if ref_name == "REJECT" or ref_speed <= 0:
+                            if ref_prob >= 0.45 or conf < self._conf:
+                                continue  # Stage-2 xác nhận không phải biển giới hạn tốc độ -> loại bỏ
+                        elif conf < self._conf:
+                            # Ứng viên YOLO conf thấp (0.14..self._conf): chỉ nhận khi nằm trên bảng phân làn
+                            # hoặc Stage-2 đọc ra số với độ tin cậy rất cao
+                            if has_sibling and ref_prob >= 0.48:
+                                name, speed_value = ref_name, ref_speed
+                                conf = max(conf, 0.30 * conf + 0.70 * ref_prob)
+                            elif ref_prob >= max(0.78, self._speed_cls.min_prob):
+                                name, speed_value = ref_name, ref_speed
+                                conf = max(conf, 0.35 * conf + 0.65 * ref_prob)
+                            else:
+                                continue
+                        else:
+                            # Ứng viên YOLO conf >= self._conf
+                            if ref_name == name:
+                                conf = max(conf, 0.45 * conf + 0.55 * ref_prob)
+                            elif ref_prob >= self._speed_cls.min_prob or (has_sibling and ref_prob >= 0.48):
+                                name, speed_value = ref_name, ref_speed
+                                conf = max(conf, 0.40 * conf + 0.60 * ref_prob)
+                    else:
+                        if conf < self._conf and not (has_sibling and conf >= 0.22):
+                            continue
+                elif conf < self._conf:
+                    continue
 
             dets.append(Detection(cls=name, speed_value=speed_value,
                                   conf=round(conf, 4), bbox=bbox))
@@ -195,6 +257,7 @@ class Detector:
                 dets.extend(self._expand_lane_board(frame, dets))
             except Exception:
                 pass
+        dets = self._tag_subplates(frame, dets)
         lane = None
         if self._lane_est is not None and frame_id % self._lane_every == 0:
             try:
@@ -202,6 +265,56 @@ class Detector:
             except Exception:
                 lane = None
         return DetectionMsg(ts=ts, frame_id=frame_id, detections=dets, lane=lane)
+
+    def _tag_subplates(self, frame, dets: list[Detection]) -> list[Detection]:
+        """Gắn nhãn `sub_plate` cho các biển P.127* (tự động phân biệt bảng làn xanh vs biển phụ phương tiện)."""
+        if not any(d.speed_value is not None for d in dets):
+            return dets
+        from core.vehicle_speed import attach_yolo_subplates
+        dets = attach_yolo_subplates(dets, {})
+        r415_boxes = [d.bbox for d in dets if d.cls in ("R.415a", "P.127b", "lane_speed_board")]
+        out: list[Detection] = []
+        for d in dets:
+            if d.speed_value is not None and d.sub_plate is None:
+                cx = (d.bbox[0] + d.bbox[2]) / 2.0
+                cy = (d.bbox[1] + d.bbox[3]) / 2.0
+                if any(bx1 <= cx <= bx2 and by1 <= cy <= by2 for bx1, by1, bx2, by2 in r415_boxes):
+                    d = Detection(cls=d.cls, speed_value=d.speed_value, conf=d.conf,
+                                  bbox=d.bbox, sub_plate="lane_blue")
+                elif self._subplate_cls is not None:
+                    try:
+                        sp_tag, _ = self._subplate_cls.classify_below(frame, d.bbox)
+                        if sp_tag is not None:
+                            d = Detection(cls=d.cls, speed_value=d.speed_value, conf=d.conf,
+                                          bbox=d.bbox, sub_plate=sp_tag)
+                    except Exception:
+                        pass
+            out.append(d)
+        return out
+
+
+def _has_board_sibling(bbox: tuple[int, int, int, int], others: list[tuple[int, int, int, int]]) -> bool:
+    """Kiểm tra bbox có nằm cùng hàng ngang & cùng cỡ với ít nhất 1 biển P.127* khác trong khung không."""
+    x1, y1, x2, y2 = bbox
+    w, h = x2 - x1, y2 - y1
+    if w <= 0 or h <= 0:
+        return False
+    cy = (y1 + y2) / 2.0
+    for ox1, oy1, ox2, oy2 in others:
+        if (ox1, oy1, ox2, oy2) == bbox:
+            continue
+        ow, oh = ox2 - ox1, oy2 - oy1
+        if ow <= 0 or oh <= 0:
+            continue
+        if min(h, oh) / max(h, oh) < 0.60:
+            continue
+        hm, wm = (h + oh) / 2.0, (w + ow) / 2.0
+        if abs(cy - (oy1 + oy2) / 2.0) > 0.45 * hm:
+            continue
+        gap = max(ox1 - x2, x1 - ox2)
+        if -0.35 * wm <= gap <= 3.8 * wm:
+            return True
+    return False
 
 
 def _iou(a, b) -> float:

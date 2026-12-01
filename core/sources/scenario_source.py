@@ -74,9 +74,17 @@ class ScenarioSource(SpeedSource):
                 self._events.append({"t": t, "type": "lane", "ego": ego,
                                      "count": int(count) if count is not None else None,
                                      "frames": int(ev.get("frames", 6))})
+            elif typ == "vehicle_board":
+                limits = ev.get("limits")
+                if not isinstance(limits, dict) or not limits or any(int(v) not in self._name_by_speed for v in limits.values()):
+                    raise ValueError(f"{path}: sự kiện thứ {i + 1} (vehicle_board) 'limits' phải là dict"
+                                     " {sub_plate: speed_value}")
+                self._events.append({"t": t, "type": "vehicle_board",
+                                     "limits": {str(k): int(v) for k, v in limits.items()},
+                                     "frames": int(ev.get("frames", 5))})
             else:
                 raise ValueError(f"{path}: sự kiện thứ {i + 1}: type phải là 'sign', 'speed',"
-                                 " 'lane_board' hoặc 'lane'")
+                                 " 'lane_board', 'lane' hoặc 'vehicle_board'")
         self._events.sort(key=lambda e: e["t"])
         self.sign_events = [e for e in self._events if e["type"] == "sign"]
         self._started = False
@@ -100,6 +108,12 @@ class ScenarioSource(SpeedSource):
                 info = LaneInfo(ego_from_left=ev["ego"], ego_from_right=right, conf=0.9)
                 for k in range(ev["frames"]):
                     yield DetectionMsg(ts=ev["t"] + 0.1 * k, frame_id=k, detections=[], lane=info)
+            elif ev["type"] == "vehicle_board":
+                for k in range(ev["frames"]):
+                    dets = [Detection(cls=self._name_by_speed[v], speed_value=v, conf=0.9,
+                                      bbox=(10 + 60 * j, 10, 60 + 60 * j, 60), sub_plate=sp)
+                            for j, (sp, v) in enumerate(ev["limits"].items())]
+                    yield DetectionMsg(ts=ev["t"] + 0.1 * k, frame_id=k, detections=dets)
             else:
                 for k in range(ev["frames"]):
                     det = Detection(cls=ev["cls"],

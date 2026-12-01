@@ -65,10 +65,19 @@ def test_bang_phai_on_dinh_moi_chot():
 def test_bang_bi_nhin_thieu_lan_khong_ghi_de():
     m = LaneBoardMemory(stable_frames=3, window_size=12, max_gap=2)
     for _ in range(3):
-        m.update(_b(80, 60, 50))
+        m.update(_b(90, 70, 50))
     for _ in range(5):
-        m.update(_b(60, 50))  # mép khung che mất làn trái
-    assert m.active == [80, 60, 50]
+        m.update(_b(70, 50))  # mép khung che mất làn trái
+    assert m.active == [90, 70, 50]
+    for _ in range(5):
+        m.update(_b(90, 50))  # YOLO hụt ô giữa vẫn không ghi đè bảng đầy đủ
+    assert m.active == [90, 70, 50]
+
+
+def test_gom_bang_giu_bien_hang_xom_conf_vua_khi_co_neo_manh():
+    dets = [sd(90, 10, conf=0.52), sd(70, 70, conf=0.50), sd(50, 130, conf=0.75)]
+    boards = find_lane_boards(dets, {**CLASSES, "P.127*90": 90, "P.127*70": 70}, conf_threshold=0.55)
+    assert len(boards) == 1 and boards[0].limits == [90, 70, 50]
 
 
 # ---------- resolve_lane_limit ----------
@@ -84,6 +93,11 @@ def test_chon_lan_tu_dong_tu_trai_hoac_phai():
 def test_hai_cach_dem_mau_thuan_chon_lan_an_toan():
     # từ trái nói làn 1 (80), từ phải nói làn 2 (60) -> chọn 60
     assert resolve_lane_limit([80, 60, 50], None, LaneInfo(1, 2, 0.9)) == (60, 2, "auto")
+
+
+def test_chi_thay_vach_phan_lan_noi_bo_khong_thay_mep_duong():
+    # đường 3 làn [90, 70, 50], lan can 2 bên không sơn vạch mép -> 1 vạch đứt bên trái + 1 vạch bên phải = làn 2 (70)
+    assert resolve_lane_limit([90, 70, 50], None, LaneInfo(1, 1, 0.9)) == (70, 2, "auto")
 
 
 def test_khong_biet_lan_ap_chinh_sach():

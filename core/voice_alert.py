@@ -28,6 +28,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from core.vehicle_speed import VEHICLE_TYPES
+
 
 @dataclass(frozen=True)
 class VoiceEvent:
@@ -63,7 +65,7 @@ class VoiceAlertPolicy:
 
     def reset(self) -> None:
         self._prev_limit: int | None = None
-        self._prev_limit_key: tuple[int | None, int | None] = (None, None)
+        self._prev_limit_key: tuple = (None, None, None)
         self._prev_level: int = 0
         self._last_limit_ts: float | None = None
         self._last_approaching_ts: float | None = None
@@ -77,19 +79,24 @@ class VoiceAlertPolicy:
         limit: int | None = state.limit
         level: int = int(state.level)
         lane_limits = getattr(state, "lane_limits", None)
+        veh_limits = getattr(state, "vehicle_limits", None)
         ego_lane: int | None = getattr(state, "ego_lane", None) if lane_limits else None
-        limit_key = (limit, ego_lane)
+        veh_tag: str | None = getattr(state, "vehicle_type", None) if veh_limits else None
+        limit_key = (limit, ego_lane, veh_tag)
 
         limit_ev: VoiceEvent | None = None
         if limit_key != self._prev_limit_key:
             if limit is not None and self.announce_limit:
-                # luôn đọc khi giá trị limit đổi; nếu chỉ đổi nhãn làn mà cùng limit thì áp cooldown
+                # luôn đọc khi giá trị limit đổi; nếu chỉ đổi nhãn làn/xe mà cùng limit thì áp cooldown
                 same_val = (limit == self._prev_limit)
                 cool_ok = (self._last_limit_ts is None
                            or ts - self._last_limit_ts >= self.limit_cooldown_s)
                 if not same_val or cool_ok:
                     if lane_limits and ego_lane:
                         txt = f"Làn {ego_lane}, giới hạn tốc độ {limit} km/h."
+                    elif veh_limits and veh_tag:
+                        vname = VEHICLE_TYPES.get(veh_tag, "xe").lower()
+                        txt = f"Giới hạn tốc độ {vname} {limit} km/h."
                     else:
                         txt = f"Giới hạn tốc độ {limit} km/h."
                     limit_ev = VoiceEvent(priority=0, kind="limit", text=txt, interrupt=False)

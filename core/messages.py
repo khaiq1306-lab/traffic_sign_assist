@@ -13,6 +13,7 @@ class Detection:
     speed_value: int | None
     conf: float
     bbox: tuple[int, int, int, int]
+    sub_plate: str | None = None  # "lane_blue" | "car_bus" | "truck_cont" | "motorbike" | None
 
 
 @dataclass
@@ -107,6 +108,7 @@ def from_json_line(line: str) -> Any:
                     speed_value=det["speed_value"],
                     conf=det["conf"],
                     bbox=tuple(det["bbox"]),
+                    sub_plate=det.get("sub_plate"),
                 ))
             lane = d.get("lane")
             lane_info = LaneInfo(**lane) if isinstance(lane, dict) else None

@@ -1,0 +1,19 @@
+{
+  "name": "demo_vehicle — giới hạn tốc độ theo phương tiện (Ô tô con/khách: 80 | Xe tải/cont: 60)",
+  "events": [
+    {"t": 0.0, "type": "speed", "kmh": 50},
+    {"t": 1.0, "type": "vehicle_board", "limits": {"car_bus": 80, "truck_cont": 60}, "frames": 5},
+    {"t": 2.0, "type": "speed", "kmh": 75},
+    {"t": 3.5, "type": "speed", "kmh": 86},
+    {"t": 5.0, "type": "speed", "kmh": 70},
+    {"t": 7.0, "type": "sign", "cls": "end_speed_limit", "frames": 5},
+    {"t": 8.0, "type": "speed", "kmh": 90}
+  ],
+  "expect": [
+    {"t": 0.0, "level": 0},
+    {"t": 2.0, "level": 1},
+    {"t": 3.5, "level": 2},
+    {"t": 5.0, "level": 0},
+    {"t": 8.0, "level": 0}
+  ]
+}

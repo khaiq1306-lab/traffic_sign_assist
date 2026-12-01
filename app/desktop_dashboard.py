@@ -22,6 +22,7 @@ from core.engine import Engine
 from core.lane_viz import draw_lane_overlay, lane_text
 from core.messages import SpeedMsg
 from core.sources.scenario_source import ScenarioSource
+from core.vehicle_speed import VEHICLE_TYPES
 from core.voice_alert import VoiceNotifier
 
 try:
@@ -95,6 +96,15 @@ class DesktopDashboard:
         lane_cb.pack(pady=5)
         lane_cb.bind("<<ComboboxSelected>>", self._on_lane_change)
 
+        ttk.Label(ctrl, text="Loại phương tiện:").pack(pady=(8, 0))
+        self._veh_label_to_key = {v: k for k, v in VEHICLE_TYPES.items()}
+        default_vk = str((self.cfg.get("vehicle") or {}).get("type", "car"))
+        self.veh_var = tk.StringVar(value=VEHICLE_TYPES.get(default_vk, "Ô tô con"))
+        veh_cb = ttk.Combobox(ctrl, textvariable=self.veh_var, state="readonly",
+                              values=list(VEHICLE_TYPES.values()))
+        veh_cb.pack(pady=5)
+        veh_cb.bind("<<ComboboxSelected>>", self._on_veh_change)
+
         self.voice_var = tk.BooleanVar(value=self.voice.enabled)
         ttk.Checkbutton(ctrl, text="🔊 Thông báo giọng nói", variable=self.voice_var,
                         command=self._on_voice_toggle).pack(pady=(8, 0), anchor=tk.W)
@@ -144,6 +154,7 @@ class DesktopDashboard:
             engine = Engine(self.cfg, trip_id="desktop", db_path=":memory:")
             self.engine = engine
             engine.set_manual_lane(self._manual_lane())
+            engine.set_vehicle_type(self._veh_label_to_key.get(self.veh_var.get(), "car"))
             self.voice.reset()
 
             speed_events = []
@@ -259,6 +270,10 @@ class DesktopDashboard:
     def _on_lane_change(self, _e=None):
         if self.engine is not None:
             self.engine.set_manual_lane(self._manual_lane())
+
+    def _on_veh_change(self, _e=None):
+        if self.engine is not None:
+            self.engine.set_vehicle_type(self._veh_label_to_key.get(self.veh_var.get(), "car"))
 
     def _on_voice_toggle(self):
         self.voice.set_enabled(bool(self.voice_var.get()))

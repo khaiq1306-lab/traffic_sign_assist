@@ -23,6 +23,7 @@ from core.config import load_config
 from core.lane_viz import draw_lane_overlay, lane_text
 from core.prohibition import GROUP_LABEL
 from core.runner import Runner
+from core.vehicle_speed import VEHICLE_TYPES
 from core.voice_alert import VoiceNotifier
 
 LEVEL_COLOR = {0: "🟢", 1: "🟡", 2: "🟠", 3: "🔴"}
@@ -61,7 +62,8 @@ with st.sidebar:
     st.caption(f"Chế độ đang chạy: **{runner.cfg['mode']}**")
 
     sim = runner.cfg["simulation"]
-    scenarios = sorted({sim["scenario"], "scenarios/demo_basic.json", "scenarios/demo_lane.json"})
+    scenarios = sorted({sim["scenario"], "scenarios/demo_basic.json", "scenarios/demo_lane.json",
+                        "scenarios/demo_vehicle.json"})
     scenario = st.selectbox("Kịch bản (mô phỏng)", scenarios,
                             index=scenarios.index(sim["scenario"]),
                             disabled=runner.cfg["mode"] != "simulation")
@@ -96,6 +98,10 @@ with st.sidebar:
 
     lane_choice = st.selectbox("Làn xe đang chạy (1 = trái cùng)", ["Tự động", "1", "2", "3", "4", "5"])
     runner.set_manual_lane(None if lane_choice == "Tự động" else int(lane_choice))
+    veh_keys = list(VEHICLE_TYPES.keys())
+    veh_choice = st.selectbox("Loại phương tiện của bạn", veh_keys,
+                              format_func=lambda k: VEHICLE_TYPES[k])
+    runner.set_vehicle_type(veh_choice)
     voice_on = st.checkbox("🔊 Thông báo giọng nói", value=st.session_state.voice.enabled)
     st.session_state.voice.set_enabled(voice_on)
 

@@ -1,8 +1,8 @@
 mode: simulation            # simulation | real
 simulation: {use_video: false, scenario: scenarios/demo_basic.json, video: ""}
 real: {camera_url: "http://192.168.4.1:81/stream", serial_port: "COM3", baud: 115200}
-detector: {weights: training/runs/best.pt, conf: 0.35, imgsz: 960, classes: data/classes.yaml, speed_classifier: training/runs/speed_classifier.pt, speed_classifier_min_prob: 0.65}  # conf=0.35 cân bằng độ nhạy & lọc nhiễu; Stage-2 xác nhận khi prob >= 0.65
-limit_memory: {stable_frames: 3, conf: 0.55, window_size: 5, max_gap: 1}  # conf=0.55 + cửa sổ trượt 5 khung (ổn định >= 3 khung)
+detector: {weights: training/runs/best.pt, conf: 0.35, imgsz: 960, classes: data/classes.yaml, speed_classifier: training/runs/speed_classifier.pt, speed_classifier_min_prob: 0.65, subplate_classifier: training/runs/subplate_classifier.pt, subplate_classifier_min_prob: 0.60}  # Stage-2 đọc số P.127* + phân loại biển phụ phương tiện / bảng làn xanh
+limit_memory: {stable_frames: 3, conf: 0.55, window_size: 5, max_gap: 1, min_box_px: 25}  # conf=0.55 + cửa sổ trượt 5 khung; biển tốc độ cao < 25px (quá xa) chờ lại gần mới chốt số
 alert: {warn_ratio: 0.9, level3_over_kmh: 10, level3_over_seconds: 5, hysteresis_kmh: 2}
 speed_timeout_s: 2.0
 prohibition_ttl_s: 5.0   # cảnh báo biển cấm chỉ hiển thị trong 5s kể từ khi phát hiện ổn định
@@ -21,8 +21,16 @@ lane:
   board_hold_s: 4.0         # trong 4s sau khi thấy bảng, 1 ô lẻ của bảng không bị hiểu là biển đơn mới
   unknown_lane_policy: min  # chưa biết làn: min (an toàn, lấy giới hạn thấp nhất) | max | none
   expand_board: false       # tắt quét màu đỏ tự do mặc định để tránh bắt nhầm vật thể đỏ thành biển tốc độ
-  estimator: {enabled: true, roi_top: 0.55, center_ratio: 0.5, every_n_frames: 2}
+  estimator: {enabled: true, roi_top: 0.45, roi_bottom: 0.72, center_ratio: 0.5, every_n_frames: 2}  # roi_bottom: bỏ phần nắp capo/taplo ở đáy khung
   tracker: {window: 15, min_votes: 5, min_conf: 0.4}
+# Giới hạn tốc độ THEO PHƯƠNG TIỆN (biển P.127* + biển phụ S.505a / P.127c)
+vehicle:
+  enabled: true
+  type: car                 # loại xe của bạn: car (Ô tô con) | bus (Xe khách) | truck (Xe tải) | container | motorbike (Xe máy)
+  conf: 0.55
+  stable_frames: 3
+  window_size: 6
+  max_gap: 2
 # Thông báo giọng nói tiếng Việt (edge-tts có cache mp3 offline -> phát tức thì)
 voice:
   enabled: true

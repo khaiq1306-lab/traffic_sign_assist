@@ -94,6 +94,10 @@ class Runner:
         """Người lái chọn làn đang chạy (1 = trái cùng); None = tự động từ vạch kẻ đường."""
         self._engine.set_manual_lane(lane)
 
+    def set_vehicle_type(self, vehicle_type: str) -> None:
+        """Người lái chọn loại phương tiện đang lái (car | bus | truck | container | motorbike)."""
+        self._engine.set_vehicle_type(vehicle_type)
+
     def preflight(self) -> list[str]:
         """Trả danh sách lỗi (rỗng nếu ổn). Chế độ real kiểm tra camera + serial và gợi ý
         chuyển sang mô phỏng; chế độ simulation kiểm tra file kịch bản/video/weights."""
