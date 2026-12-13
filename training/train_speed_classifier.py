@@ -54,6 +54,7 @@ def _resolve_split_files(data_yaml: str, split: str) -> tuple[str, list[str]]:
     if not os.path.exists(src):
         src = os.path.join(yaml_dir, sp)
     imgs = []
+    seen = set()
     with open(src, encoding="utf-8") as f:
         for ln in f:
             ln = ln.strip()
@@ -64,7 +65,10 @@ def _resolve_split_files(data_yaml: str, split: str) -> tuple[str, list[str]]:
                 i = norm.find("images/")
                 if i >= 0:
                     ln = os.path.join(base, norm[i:])
-            imgs.append(os.path.abspath(ln))
+            ap_ln = os.path.abspath(ln)
+            if ap_ln not in seen:
+                seen.add(ap_ln)
+                imgs.append(ap_ln)
     return base, imgs
 
 
@@ -207,10 +211,10 @@ def _render_synthetic_speed_patch(
     canvas = (canvas.astype(np.float32) * (1.0 - alpha) + ink_c * alpha).astype(np.uint8)
 
     # Mô phỏng độ phân giải thấp khi biển ở xa + nhiễu cảm biến nhẹ
-    sim_sz = rng.randint(20, 64)
+    sim_sz = rng.randint(26, 64)
     small = cv2.resize(canvas, (sim_sz, sim_sz), interpolation=cv2.INTER_AREA)
     out = cv2.resize(small, (img_size, img_size), interpolation=cv2.INTER_CUBIC if sim_sz < img_size else cv2.INTER_AREA)
-    if rng.random() < 0.45:
+    if rng.random() < 0.25:
         out = cv2.GaussianBlur(out, (3, 3), 0)
     return out
 
@@ -247,15 +251,15 @@ class SpeedCropDataset(Dataset):
             M[1, 2] += ty
             out = cv2.warpAffine(out, M, (w, h), borderMode=cv2.BORDER_REPLICATE)
 
-        # 2. Mô phỏng biển báo ở xa (downscale rồi upscale lại) hoặc rung mờ
+        # 2. Mô phỏng biển báo ở xa (downscale rồi upscale lại) hoặc rung mờ nhẹ
+        # Tránh hạ quá thấp (< 24px) hoặc blur 5x5 khiến chữ số 6 và 8 hòa lẫn thành đốm giống nhau
         r = random.random()
-        if r < 0.40:
-            small_sz = random.randint(16, 36)
+        if r < 0.35:
+            small_sz = random.randint(24, 48)
             small = cv2.resize(out, (small_sz, small_sz), interpolation=cv2.INTER_AREA)
             out = cv2.resize(small, (w, h), interpolation=cv2.INTER_CUBIC)
-        elif r < 0.60:
-            ksize = random.choice([3, 5])
-            out = cv2.GaussianBlur(out, (ksize, ksize), 0)
+        elif r < 0.50:
+            out = cv2.GaussianBlur(out, (3, 3), 0)
 
         # 3. Độ sáng, tương phản thấp (hazy dashcam) & lệch màu nhẹ
         if random.random() < 0.75:
@@ -263,10 +267,10 @@ class SpeedCropDataset(Dataset):
             beta = random.uniform(-30, 35)
             out = np.clip(out.astype(np.float32) * alpha + beta, 0, 255).astype(np.uint8)
 
-        # 4. Random erasing nhỏ (mô phỏng cành cây/bóng che nhẹ một góc biển)
-        if random.random() < 0.2:
-            eh = random.randint(4, 12)
-            ew = random.randint(4, 12)
+        # 4. Random erasing nhỏ (mô phỏng cành cây/bóng che nhẹ mép biển)
+        if random.random() < 0.10:
+            eh = random.randint(4, 7)
+            ew = random.randint(4, 7)
             ey = random.randint(0, h - eh)
             ex = random.randint(0, w - ew)
             out[ey:ey + eh, ex:ex + ew] = random.randint(60, 180)
@@ -353,7 +357,8 @@ def main() -> None:
     test_loader = DataLoader(test_ds, batch_size=args.batch, shuffle=False, num_workers=0)
 
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-    model = SpeedNet(num_classes=num_classes).to(device)
+    pool_size = 2
+    model = SpeedNet(num_classes=num_classes, pool_size=pool_size).to(device)
     criterion = nn.CrossEntropyLoss(label_smoothing=0.05)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
@@ -380,13 +385,14 @@ def main() -> None:
                 "val_acc": round(best_val_acc, 4),
                 "classes": SPEED_CLASSES,
                 "has_reject": True,
+                "pool_size": pool_size,
             }, args.out)
         if epoch % 5 == 0 or epoch == args.epochs or epoch == 1:
             print(f"Epoch {epoch:02d}/{args.epochs} | loss={total_loss / len(train_ds):.4f} | val_acc={val_acc:.4f} (best={best_val_acc:.4f})")
 
     ckpt = torch.load(args.out, map_location=device, weights_only=True)
     model.load_state_dict(ckpt["model_state_dict"])
-    test_acc, per_cls, _ = evaluate_model(model, test_loader, device, num_classes)
+    test_acc, per_cls, cm = evaluate_model(model, test_loader, device, num_classes)
     print(f"\n=== KẾT QUẢ TRÊN TẬP TEST: Accuracy = {test_acc * 100:.2f}% ===")
 
     report_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reports", "speed_classifier")
@@ -407,6 +413,17 @@ def main() -> None:
         acc_i = (c / tot * 100.0) if tot > 0 else 0.0
         print(f"  {name:10s}: {c:3d}/{tot:3d} ({acc_i:.1f}%)")
         md_lines.append(f"| {name} | {spd} km/h | {c}/{tot} | {acc_i:.2f}% |")
+
+    pairs = []
+    for ti in range(num_classes):
+        for pi in range(num_classes):
+            if ti != pi and cm[ti, pi] > 0:
+                pairs.append((int(cm[ti, pi]), IDX_TO_INFO[ti][1], IDX_TO_INFO[pi][1]))
+    pairs.sort(reverse=True)
+    if pairs:
+        md_lines.extend(["", "## Các cặp nhầm lẫn trên Test", ""])
+        for cnt, tn, pn in pairs:
+            md_lines.append(f"- {tn} -> {pn}: {cnt}")
 
     with open(os.path.join(report_dir, "metrics.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(md_lines) + "\n")

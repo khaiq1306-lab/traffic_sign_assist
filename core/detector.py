@@ -221,32 +221,19 @@ class Detector:
                 has_sibling = _has_board_sibling(bbox, speed_bboxes)
                 if self._speed_cls is not None:
                     refined = self._speed_cls.classify_crop(frame, bbox)
-                    if refined is not None:
-                        ref_name, ref_speed, ref_prob = refined
-                        if ref_name == "REJECT" or ref_speed <= 0:
-                            if ref_prob >= 0.45 or conf < self._conf:
-                                continue  # Stage-2 xác nhận không phải biển giới hạn tốc độ -> loại bỏ
-                        elif conf < self._conf:
-                            # Ứng viên YOLO conf thấp (0.14..self._conf): chỉ nhận khi nằm trên bảng phân làn
-                            # hoặc Stage-2 đọc ra số với độ tin cậy rất cao
-                            if has_sibling and ref_prob >= 0.48:
-                                name, speed_value = ref_name, ref_speed
-                                conf = max(conf, 0.30 * conf + 0.70 * ref_prob)
-                            elif ref_prob >= max(0.78, self._speed_cls.min_prob):
-                                name, speed_value = ref_name, ref_speed
-                                conf = max(conf, 0.35 * conf + 0.65 * ref_prob)
-                            else:
-                                continue
-                        else:
-                            # Ứng viên YOLO conf >= self._conf
-                            if ref_name == name:
-                                conf = max(conf, 0.45 * conf + 0.55 * ref_prob)
-                            elif ref_prob >= self._speed_cls.min_prob or (has_sibling and ref_prob >= 0.48):
-                                name, speed_value = ref_name, ref_speed
-                                conf = max(conf, 0.40 * conf + 0.60 * ref_prob)
-                    else:
-                        if conf < self._conf and not (has_sibling and conf >= 0.22):
-                            continue
+                    fused = _fuse_speed_prediction(
+                        name=name,
+                        speed_value=speed_value,
+                        conf=conf,
+                        bbox=bbox,
+                        has_sibling=has_sibling,
+                        refined=refined,
+                        yolo_conf_thr=self._conf,
+                        s2_min_prob=self._speed_cls.min_prob,
+                    )
+                    if fused is None:
+                        continue
+                    name, speed_value, conf = fused
                 elif conf < self._conf:
                     continue
 
@@ -291,6 +278,59 @@ class Detector:
                         pass
             out.append(d)
         return out
+
+
+def _fuse_speed_prediction(
+    name: str,
+    speed_value: int,
+    conf: float,
+    bbox: tuple[int, int, int, int],
+    has_sibling: bool,
+    refined: tuple[str, int, float] | None,
+    yolo_conf_thr: float,
+    s2_min_prob: float,
+) -> tuple[str, int, float] | None:
+    """Kết hợp dự đoán YOLO (Stage-1) và SpeedSignClassifier (Stage-2).
+
+    Trả về (cls, speed_value, conf) hoặc None nếu bị loại bỏ.
+    Không cho Stage-2 ghi đè tùy tiện khi YOLO đã rất tự tin hoặc bbox quá nhỏ (< 20px).
+    """
+    if refined is None:
+        if conf < yolo_conf_thr and not (has_sibling and conf >= 0.22):
+            return None
+        return name, speed_value, conf
+
+    ref_name, ref_speed, ref_prob = refined
+    if ref_name == "REJECT" or ref_speed <= 0:
+        if ref_prob >= 0.45 or conf < yolo_conf_thr:
+            return None
+        return name, speed_value, conf
+
+    if conf < yolo_conf_thr:
+        if has_sibling and ref_prob >= 0.52:
+            return ref_name, ref_speed, max(conf, 0.30 * conf + 0.70 * ref_prob)
+        if ref_prob >= max(0.80, s2_min_prob):
+            return ref_name, ref_speed, max(conf, 0.35 * conf + 0.65 * ref_prob)
+        return None
+
+    if ref_name == name:
+        return name, speed_value, max(conf, 0.45 * conf + 0.55 * ref_prob)
+
+    # Hai tầng bất đồng ý kiến: cân nhắc độ lớn bbox & độ tin cậy tương đối
+    # Khi biển đủ lớn (>= 24px) và Stage-2 rất chắc (>= 0.80), ưu tiên Stage-2 (đã học trên nhãn sạch)
+    box_min = min(bbox[2] - bbox[0], bbox[3] - bbox[1])
+    if has_sibling:
+        override = ref_prob >= max(0.55, s2_min_prob * 0.85) and (conf < 0.70 or ref_prob >= 0.80 or ref_prob >= conf)
+    elif box_min < 20 and conf >= 0.55:
+        override = ref_prob >= max(0.88, s2_min_prob) and ref_prob > conf + 0.08
+    elif conf >= 0.75:
+        override = (box_min >= 24 and ref_prob >= 0.80) or (ref_prob >= max(0.82, s2_min_prob) and ref_prob >= conf)
+    else:
+        override = ref_prob >= s2_min_prob and (conf < 0.55 or ref_prob >= conf)
+
+    if override:
+        return ref_name, ref_speed, max(conf, 0.40 * conf + 0.60 * ref_prob)
+    return name, speed_value, conf
 
 
 def _has_board_sibling(bbox: tuple[int, int, int, int], others: list[tuple[int, int, int, int]]) -> bool:

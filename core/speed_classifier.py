@@ -63,8 +63,9 @@ class _ConvBlock(nn.Module):
 class SpeedNet(nn.Module):
     """Mạng CNN nhẹ phân loại 9 mức biển giới hạn tốc độ từ ảnh crop 64x64 RGB."""
 
-    def __init__(self, num_classes: int = len(SPEED_CLASSES), dropout: float = 0.25):
+    def __init__(self, num_classes: int = len(SPEED_CLASSES), dropout: float = 0.25, pool_size: int = 1):
         super().__init__()
+        self.pool_size = max(1, int(pool_size))
         self.stem = nn.Sequential(
             nn.Conv2d(3, 32, 3, stride=1, padding=1, bias=False),
             nn.BatchNorm2d(32),
@@ -74,11 +75,12 @@ class SpeedNet(nn.Module):
         self.stage2 = _ConvBlock(64, 128, stride=2)   # 16x16
         self.stage3 = _ConvBlock(128, 192, stride=2)  # 8x8
         self.stage4 = _ConvBlock(192, 256, stride=2)  # 4x4
+        feat_dim = 256 * self.pool_size * self.pool_size
         self.head = nn.Sequential(
-            nn.AdaptiveAvgPool2d(1),
+            nn.AdaptiveAvgPool2d((self.pool_size, self.pool_size)),
             nn.Flatten(),
             nn.Dropout(dropout),
-            nn.Linear(256, 128),
+            nn.Linear(feat_dim, 128),
             nn.SiLU(inplace=True),
             nn.Dropout(dropout * 0.5),
             nn.Linear(128, num_classes),
@@ -140,8 +142,11 @@ class SpeedSignClassifier:
         state_dict = ckpt["model_state_dict"] if isinstance(ckpt, dict) and "model_state_dict" in ckpt else ckpt
         out_w = state_dict.get("head.6.weight")
         num_cls = int(out_w.shape[0]) if out_w is not None else len(SPEED_CLASSES)
+        fc1_w = state_dict.get("head.3.weight")
+        inferred_pool = int(round((int(fc1_w.shape[1]) // 256) ** 0.5)) if fc1_w is not None else 1
+        pool_size = int(ckpt.get("pool_size", inferred_pool)) if isinstance(ckpt, dict) else inferred_pool
         self.has_reject = num_cls > len(SPEED_CLASSES)
-        self.model = SpeedNet(num_classes=num_cls)
+        self.model = SpeedNet(num_classes=num_cls, pool_size=max(1, pool_size))
         self.model.load_state_dict(state_dict)
         self.model.to(self.device)
         self.model.eval()
