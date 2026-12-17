@@ -6,27 +6,31 @@ import threading
 
 import cv2
 
-from core.sources.base import FrameSource
+from core.sources.base import FrameSource, is_stream_url, parse_video_source
 
 
 class VideoSource(FrameSource):
     def __init__(self, path_or_index: str | int, loop: bool = False):
         self._loop = loop
-        self.is_live = isinstance(path_or_index, int)
-        if self.is_live and sys.platform == "win32":
-            self._cap = cv2.VideoCapture(path_or_index, cv2.CAP_DSHOW)
+        src = parse_video_source(path_or_index)
+        is_cam_index = isinstance(src, int)
+        self.is_live = is_cam_index or is_stream_url(src)
+        if is_cam_index and sys.platform == "win32":
+            self._cap = cv2.VideoCapture(src, cv2.CAP_DSHOW)
             if not self._cap.isOpened():
                 self._cap.release()
-                self._cap = cv2.VideoCapture(path_or_index)
+                self._cap = cv2.VideoCapture(src)
         else:
-            self._cap = cv2.VideoCapture(path_or_index)
+            self._cap = cv2.VideoCapture(src)
         if not self._cap.isOpened():
             raise ValueError(f"không mở được nguồn hình: {path_or_index!r}")
         if self.is_live:
             self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            self._cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            if is_cam_index:
+                self._cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         self._frame_id = 0
         self.fps = self._cap.get(cv2.CAP_PROP_FPS) or 25.0
+        self.timestamp_s: float | None = None
 
         # Webcam: đọc liên tục ở thread riêng và chỉ giữ khung mới nhất để tránh ứ đọng buffer
         self._stopped = False
@@ -73,6 +77,8 @@ class VideoSource(FrameSource):
         if not ok:
             return None
         fid = self._frame_id
+        position_ms = self._cap.get(cv2.CAP_PROP_POS_MSEC)
+        self.timestamp_s = position_ms / 1000 if position_ms > 0 else fid / self.fps
         self._frame_id += 1
         return fid, frame
 

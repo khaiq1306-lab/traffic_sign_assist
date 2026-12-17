@@ -1,124 +1,92 @@
-# Speed Sign Assist — Hệ thống nhận diện biển báo & cảnh báo tốc độ thông minh
+# Speed Sign Assist — Hệ thống nhận diện biển báo và cảnh báo tốc độ
 
-Nhận diện biển giới hạn tốc độ bằng YOLO, duy trì **giới hạn có hiệu lực**, đối chiếu tốc độ xe,
-**cảnh báo 4 mức (0–3)**, ghi **log vi phạm** và chấm **điểm lái xe an toàn** mỗi chuyến.
-Hai chế độ (mô phỏng / thực tế) dùng chung một engine. Xem chi tiết ở `PROJECT_STRUCTURE.md` và `docs/RULES.md`.
+Speed Sign Assist là đồ án phần mềm nhận diện biển báo từ video và cảnh báo dựa trên tốc độ xe mô phỏng. YOLO11s phát hiện biển, còn SpeedNet đọc giá trị trên vùng ảnh cắt của biển tốc độ. Hệ thống xác nhận kết quả qua nhiều khung hình, lưu giới hạn có hiệu lực và có thể áp dụng giới hạn theo làn hoặc theo loại xe.
+
+Ứng dụng hiển thị cảnh báo 4 mức (0–3), hỗ trợ thông báo bằng giọng nói, ghi nhật ký vi phạm và tính điểm chuyến đi. Xem [cấu trúc dự án](PROJECT_STRUCTURE.md) và [quy tắc cảnh báo](docs/RULES.md).
 
 ## Cài đặt
 
-```bash
+Chạy các lệnh từ thư mục `speed_sign_assist`. Bản kiểm tra gần nhất dùng Python 3.11.9.
+
+```powershell
 python -m venv .venv
-.venv\Scripts\activate        # Windows; trên Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
-# Có GPU NVIDIA thì cài thêm bản torch CUDA (xem ghi chú trong requirements.txt) — detect nhanh ~10x,
-# app tự chuyển sang CUDA nếu torch.cuda.is_available()
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
-## Chạy chế độ mô phỏng (không cần phần cứng)
+Trên Linux hoặc macOS, kích hoạt môi trường bằng `source .venv/bin/activate`. Nếu có GPU NVIDIA, xem hướng dẫn cài PyTorch CUDA trong [requirements.txt](requirements.txt).
+
+## Chạy demo
+
+### Dashboard mô phỏng
 
 ```bash
 python scripts/run_system.py --mode simulation
 ```
 
-Mở trình duyệt ở địa chỉ Streamlit in ra (vd `http://localhost:8501`).
-- **Mô phỏng logic thuần** (`simulation.use_video: false`): chạy kịch bản `scenarios/demo_basic.json` (biển 60 → tốc độ 65 → biển 40 → hết hạn chế → điểm 92) mà không cần video.
-- **Mô phỏng bằng video** (`use_video: true`): tích ô này ở sidebar, sau đó **tải video lên** hoặc **nhập đường dẫn video** (để trống = webcam). Tab "Video / phát hiện" có **Xem trực tiếp** từng khung hình live (cùng cách vẽ với `scripts/realtime_demo.py`) và **Xử lý toàn bộ video một lượt** kèm video đã vẽ bbox + báo cáo vi phạm + điểm lái xe (cần `training/runs/best.pt`).
+Mở địa chỉ Streamlit in ra trong terminal. Với cấu hình mặc định, dashboard chạy [kịch bản cơ bản](scenarios/demo_basic.json) và nhận sự kiện biển báo, tốc độ từ JSON. Khi xe giữ 65 km/h và giới hạn đổi từ 60 xuống 40 km/h, cảnh báo tăng từ mức 2 lên mức 3 ở mẫu tốc độ tiếp theo. Kịch bản kết thúc với 92 điểm.
 
-## Chạy chế độ thực tế (ESP32-CAM + ESP32 DevKit)
+Để thử nhận diện, bật mô phỏng bằng video ở thanh bên, chọn tệp video và mở tab **Video / phát hiện**. Ở tab này có thể xem trực tiếp hoặc xử lý cả video để xuất kết quả.
 
-1. Nạp `firmware/esp32_cam/esp32_cam.ino` (điền `WIFI_SSID`/`WIFI_PASSWORD`, board AI Thinker ESP32-CAM), đọc IP in ra Serial.
-2. Nạp `firmware/esp32_dashboard/esp32_dashboard.ino` (cài Adafruit SSD1306 + Adafruit GFX + ArduinoJson; sơ đồ chân ở đầu file).
-3. Sửa `config.yaml`: `real.camera_url` = `http://<IP_ESP32_CAM>:81/stream`, `real.serial_port` = cổng COM của DevKit.
-4. ```bash
-   python scripts/run_system.py --mode real
-   ```
-   Nếu camera/serial lỗi, script hỏi có chuyển sang mô phỏng không.
-
-## Xử lý toàn bộ video trực quan (phương án dự phòng demo)
-
-Ngoài dashboard, có thể chạy CLI trực tiếp trên một video bất kỳ:
+### Ứng dụng desktop
 
 ```bash
-# kèm kịch bản tốc độ (cảnh báo, vi phạm, điểm):
+python scripts/run_system.py --desktop
+```
+
+Chọn `output/test_video.mp4` trong cửa sổ Tkinter. Dùng thanh tốc độ hoặc bàn đạp trên giao diện để mô phỏng tốc độ xe. Để trống ô nguồn nếu muốn dùng webcam.
+
+Khi phát hiện biển tốc độ đơn đang chờ xác nhận, dòng **Đang xác minh biển** hiện bên dưới giới hạn hiện hành. Mở **Nhật ký đổi giới hạn** để xem ảnh minh chứng, mức trước và sau, cùng dự đoán YOLO và SpeedNet trong khung. Với tệp video, nhấp đúp vào dòng nhật ký hoặc chọn **Phát từ mốc đã chọn** để mở video tại khung đã ghi. Ảnh và dữ liệu của từng lần đổi giới hạn nằm trong `output/limit_history/`.
+
+### Xử lý video từ dòng lệnh
+
+```bash
 python scripts/process_video.py --video output/test_video.mp4 --scenario scenarios/demo_basic.json
-# hoặc chạy thuần nhận diện trên video bất kỳ (không cần kịch bản):
-python scripts/process_video.py --video <duong_dan_video.mp4> --scenario ""
-```
-
-Kết quả ra `output/annotated_<ten>.mp4` (video đã vẽ bbox + mức cảnh báo) và
-`output/video_report_<ten>.csv|.json` (báo cáo theo từng khung + tổng kết).
-
-## App desktop (hiển thị trực tiếp trên máy, không cần Streamlit/trình duyệt)
-
-```bash
-python app/desktop_app.py                  # hoặc: python scripts/run_system.py --desktop
-```
-
-Cửa sổ Tkinter hiện video live: để trống ô nguồn = **webcam**, bấm "Chọn file video..." để xử lý file.
-Kéo thanh **tốc độ đặt tay** để mô phỏng tốc độ xe; engine cảnh báo 4 mức + điểm lái xe chạy như dashboard.
-Nếu detect chậm hơn nhịp video, app tự đọc bỏ khung cũ để playback bám kịp real-time (khung hình vẫn được vẽ đầy đủ).
-
-## Nhận diện real-time bằng cửa sổ OpenCV (giống demo video)
-
-Mở webcam hoặc một file video và xem kết quả từng khung hình live (bbox + giới hạn hiện tại + FPS):
-
-```bash
-python scripts/realtime_demo.py --source webcam          # webcam mặc định (thêm --camera 1 nếu cần)
 python scripts/realtime_demo.py --source output/test_video.mp4
-# tùy chọn: --out output/live.mp4 để lưu video đã vẽ, --no-show để chạy headless
 ```
 
-Nhấn `q` hoặc `ESC` để thoát.
+Lệnh đầu xuất video có khung nhận diện vào `output/annotated_<tên>.mp4` cùng báo cáo `output/video_report_<tên>.csv` và `.json`. Tốc độ xe lấy từ kịch bản JSON. Lệnh thứ hai xem nhận diện trực tiếp trong cửa sổ OpenCV. Nhấn `q` hoặc `Esc` để thoát.
 
-## Chạy test
+## Dữ liệu và trọng số
+
+Dataset YOLO nằm tại `../data/`. [Cấu hình dữ liệu](../data/data.yaml) khai báo **58 lớp**. [Tài liệu bộ dữ liệu](../data/DATASET.md) ghi **27.508 ảnh** cho bản gộp. Bản dữ liệu kiểm tra cùng workspace ngày 15/12/2026 có **23.630 tệp ảnh**, trong đó danh sách test có **4.318 ảnh**.
+
+Đợt rà soát ngày 13/12/2026 cập nhật **398 tệp nhãn**, tập trung vào các biển dễ nhầm như 60 và 80 km/h. Checkpoint SpeedNet được lưu sau đợt chỉnh nhãn này. Checkpoint YOLO11s đang dùng được lưu ngày 15/11/2026. [Chi tiết đợt làm sạch](docs/TIEU_LUAN_CHI_TIET.md#42-chuẩn-hóa-58-lớp-qcvn-41-và-khôi-phục-giá-trị-tốc-độ-bằng-ocr)
+
+Các đường dẫn để chạy nhận diện nằm trong [config.yaml](config.yaml).
+
+| Tệp trọng số | Vai trò |
+| --- | --- |
+| `training/runs/best.pt` | YOLO11s phát hiện vị trí và lớp biển |
+| `training/runs/speed_classifier.pt` | SpeedNet đọc giá trị biển tốc độ |
+| `training/runs/subplate_classifier.pt` | Nhận diện ngữ cảnh biển phụ hoặc bảng làn |
+
+## Kết quả chạy lại ngày 15/12/2026
+
+| Bài kiểm tra | Kết quả |
+| --- | --- |
+| YOLO11s, 4.318 ảnh test, kích thước đầu vào 640 | mAP@50 **90,68%**, mAP@50–95 **74,13%** |
+| SpeedNet, 1.065 ảnh cắt test gồm cả lớp `REJECT` | Accuracy **97,65%** |
+| SpeedNet, ảnh test thuộc nhóm có sửa nhãn | Đúng **48/48** biển 60 và **37/37** biển 80 |
+| Kiểm thử tự động | **75/75** đạt |
+| Demo `output/test_video.mp4` | **60 khung hình**, **1 phiên vi phạm**, **91 điểm** |
+
+mAP đánh giá khả năng phát hiện và định vị biển trên ảnh toàn cảnh. Accuracy của SpeedNet đánh giá giá trị dự đoán trên các vùng biển được cắt theo hộp nhãn. [Báo cáo YOLO11s các lượt trước](training/reports/yolov11s_ft/metrics.md) · [Báo cáo SpeedNet đã lưu](training/reports/speed_classifier/metrics.md)
+
+## Kiểm thử, huấn luyện và đánh giá
 
 ```bash
 python -m pytest tests/ -q
-```
-
-## Quy trình dữ liệu → train → evaluate
-
-Dataset đã gộp sẵn ở `../data/` (YOLO chuẩn, xem `../data/DATASET.md` và `data/DATASET.md`).
-
-```bash
-# (tùy chọn) từ video tự quay: tách khung rồi chia lại theo video
-python tools/extract_frames.py --video ../videos --out data_raw/frames --every 5
-python tools/split_dataset.py --src data_raw --out ../data_new --ratios 0.7 0.15 0.15
-
-# kiểm tra + thống kê nhãn
 python tools/check_labels.py --labels ../data/labels --classes data/classes.yaml --images ../data/images
 python tools/dataset_stats.py --data ../data/data.yaml
+```
 
-# huấn luyện + đánh giá (nên chạy trên Colab/Kaggle có GPU)
+Ví dụ huấn luyện YOLOv8n làm mốc so sánh, đánh giá YOLO11s và huấn luyện SpeedNet ra một tệp mới.
+
+```bash
 python training/train.py --data ../data/data.yaml --model yolov8n.pt --epochs 100 --name baseline
-python training/evaluate.py --weights training/runs/baseline/weights/best.pt --data ../data/data.yaml
+python training/evaluate.py --weights training/runs/best.pt --data ../data/data.yaml --split test --out output/eval_yolo11s
+python training/train_speed_classifier.py --data ../data/data.yaml --out training/runs/speed_classifier_new.pt
 ```
 
-## Cấu trúc thư mục (rút gọn)
-
-```
-speed_sign_assist/
-├── config.yaml            # mọi ngưỡng, đường dẫn, chế độ
-├── data/                  # classes.yaml + DATASET.md (dataset thật ở ../data)
-├── core/                  # engine thuần (messages, engine, runner, sources/...)
-├── tools/                 # xử lý dữ liệu
-├── training/              # train.py, evaluate.py
-├── firmware/              # esp32_cam, esp32_dashboard
-├── app/dashboard.py       # Streamlit
-├── scenarios/             # kịch bản mô phỏng
-├── scripts/run_system.py  # chạy 1 lệnh
-├── tests/                 # pytest
-└── docs/RULES.md          # quy tắc cảnh báo + công thức điểm
-```
-
-## Xử lý sự cố thường gặp
-
-- **WiFi ESP32-CAM rớt**: firmware tự kết nối lại; laptop báo lỗi ở preflight → chuyển sang mô phỏng.
-- **Cổng Serial bị chiếm / sai tên**: lỗi `SerialLinkError` gợi ý kiểm tra; trên Windows xem COM trong Device Manager.
-- **Thiếu sáng / biển mờ**: bajar `detector.conf` trong `config.yaml` hoặc tăng `JPEG_QUALITY` giảm ở firmware; chạy lại evaluate để xem lớp nào hay nhầm.
-- **Thiếu trọng số**: chạy `training/train.py` trước khi `use_video: true`.
-
-## Tải dataset và trọng số
-
-- Dataset gộp (7.716 ảnh, 52 lớp): `../data/` — xem `../data/DATASET.md`.
-- Trọng số đã train: `{{LINK_DRIVE}}` (thay bằng link Google Drive của nhóm).
+Với video tự quay, dùng [extract_frames.py](tools/extract_frames.py) để tách khung hình và [split_dataset.py](tools/split_dataset.py) để chia tập theo nhóm video trước khi huấn luyện.

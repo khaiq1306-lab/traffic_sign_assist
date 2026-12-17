@@ -7,7 +7,7 @@ Tốc độ xe lấy từ bộ mô phỏng SpeedSim (chân GA/PHANH, phím ↑/W
 Khung hình vẽ bằng annotate_frame dùng chung với scripts/realtime_demo.py.
 Bố cục: trái = thẻ giới hạn / mức cảnh báo / điểm + tablet ô tô + bàn đạp; phải = video;
 dưới video = thông báo (biển cấm ổn định: lớp P.* trừ P.127, có cả B.*; xem core/prohibition.py).
-Toàn bộ chạy trên main thread (root.after) — không có thread phụ nên không cần queue.
+Luồng xử lý video lưu nhật ký đổi giới hạn và chuyển khung mới nhất cho giao diện Tkinter.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import threading
 import time
 import tkinter as tk
 import unicodedata
+from pathlib import Path
 from tkinter import filedialog, ttk
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -26,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cv2
 from PIL import Image, ImageTk
 
+from app.limit_history import LimitHistoryWindow, save_limit_change
 from core.config import load_config
 from core.lane_viz import draw_lane_overlay, lane_text
 from core.prohibition import GROUP_LABEL
@@ -753,6 +755,9 @@ class DesktopApp:
         self._pending_render = None
         self._worker_eof = False
         self._actual_fps = 0.0
+        self._history_dir = Path(__file__).resolve().parents[1] / "output" / "limit_history"
+        self._history_window = None
+        self._history_error = None
         al = cfg.get("alert", {})
 
         root.title("Speed Sign Assist — Desktop")
@@ -782,8 +787,8 @@ class DesktopApp:
         ctrl.grid(row=1, column=0, sticky="ew", padx=16, pady=4)
         ctrl.columnconfigure(1, weight=1)
         lab = dict(font=(FONT, 10), fg=C["dim"], bg=C["panel"])
-        tk.Label(ctrl, text="Nguồn (để trống = webcam):", **lab).grid(row=0, column=0, sticky="w",
-                                                                       padx=(14, 8), pady=(7, 3))
+        tk.Label(ctrl, text="Nguồn (trống/1.. hoặc URL):", **lab).grid(row=0, column=0, sticky="w",
+                                                                      padx=(14, 8), pady=(7, 3))
         self.src_var = tk.StringVar(value=cfg["simulation"].get("video", ""))
         tk.Entry(ctrl, textvariable=self.src_var, font=(FONT, 10), bg=C["field"], fg=C["text"],
                  insertbackground=C["text"], relief="flat", highlightthickness=1,
@@ -896,6 +901,11 @@ class DesktopApp:
         self.m_level.grid(row=0, column=1, sticky="ew", padx=6)
         self.m_score = MetricCard(cards, "Điểm tài xế", C["muted"])
         self.m_score.grid(row=0, column=2, sticky="ew", padx=(6, 0))
+        self.pending_label = tk.Label(cards, text="", anchor="w", font=(FONT, 10),
+                                      fg=C["warn"], bg=C["bg"])
+        self.pending_label.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        FlatButton(cards, "Nhật ký đổi giới hạn", self._open_limit_history, small=True).grid(
+            row=1, column=2, sticky="e", pady=(6, 0))
 
         self.video_box = tk.Frame(right, bg="#000000", highlightthickness=1, highlightbackground=C["border"])
         self.video_box.grid(row=1, column=0, sticky="nsew")
@@ -931,11 +941,11 @@ class DesktopApp:
         st.map("Dark.Vertical.TScrollbar", background=[("active", C["border"])])
 
     def _focus_root(self, e) -> None:
-        if not isinstance(e.widget, (tk.Entry, tk.Text)):
+        if e.widget.winfo_toplevel() is self.root and not isinstance(e.widget, (tk.Entry, tk.Text)):
             self.root.focus_set()
 
     def _on_key(self, e, down: bool):
-        if isinstance(e.widget, tk.Entry):
+        if e.widget.winfo_toplevel() is not self.root or isinstance(e.widget, tk.Entry):
             return None  # đang gõ đường dẫn -> không coi là ga/phanh
         if e.keysym in GAS_KEYS:
             self._inp["gas_key"] = down
@@ -1060,6 +1070,17 @@ class DesktopApp:
         self.btn_start.set_enabled(not on)
         self.btn_stop.set_enabled(on)
         self.chip.config(text="●  ĐANG CHẠY" if on else "●  CHỜ", fg=C["ok"] if on else C["dim"])
+        if not on:
+            self.pending_label.config(text="")
+
+    def _open_limit_history(self) -> None:
+        window = self._history_window
+        if window is not None and window.winfo_exists():
+            window.refresh()
+            window.lift()
+            window.focus_set()
+        else:
+            self._history_window = LimitHistoryWindow(self.root, self._history_dir)
 
     @staticmethod
     def _score_color(score: int) -> str:
@@ -1126,12 +1147,13 @@ class DesktopApp:
         self._actual_fps = 0.0
         with self._render_lock:
             self._pending_render = None
+            self._history_error = None
         self.t0 = time.monotonic()
         self._prohib_idx = 0
         self._last_state = None
         self._prev_level, self._prev_limit = 0, None
         self.log.clear()
-        self.log.add(f"Bắt đầu chạy — nguồn: {src or 'webcam'}", "info")
+        self.log.add(f"Bắt đầu chạy — nguồn: {src or 'webcam 0'}", "info")
         self._set_running_ui(True)
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
@@ -1150,6 +1172,10 @@ class DesktopApp:
         src = r._frame_source
         is_live = getattr(src, "is_live", False)
         fps = getattr(src, "fps", 25.0) or 25.0
+        source_name = r.cfg["simulation"]["video"] or "webcam 0"
+        video_path = str(Path(source_name).resolve()) if not is_live else None
+        started_at = self.t0
+        previous_limit = None
         last_ts = time.monotonic()
         ema_fps = 0.0
         while not self._stop_evt.is_set():
@@ -1174,6 +1200,17 @@ class DesktopApp:
                     self._worker_eof = True
                 return
             now = time.monotonic()
+            if not self._stop_evt.is_set() and st.limit != previous_limit:
+                seconds = getattr(src, "timestamp_s", None)
+                if seconds is None:
+                    seconds = now - started_at if is_live else r.last_frame_id / fps
+                try:
+                    save_limit_change(self._history_dir, source_name, video_path, seconds,
+                                      previous_limit, st.limit, r.last_frame, r.last_detection)
+                except (OSError, cv2.error) as exc:
+                    with self._render_lock:
+                        self._history_error = str(exc)
+                previous_limit = st.limit
             dt = max(now - last_ts, 1e-6)
             last_ts = now
             inst_fps = 1.0 / dt
@@ -1189,6 +1226,10 @@ class DesktopApp:
             item = self._pending_render
             self._pending_render = None
             eof = self._worker_eof
+            history_error = self._history_error
+            self._history_error = None
+        if history_error:
+            self.log.add(f"Lỗi ghi nhật ký giới hạn: {history_error}", "danger")
         if item is not None:
             frame, det, frame_id, st, actual_fps = item
             self._actual_fps = actual_fps
@@ -1244,6 +1285,12 @@ class DesktopApp:
         elif st.vehicle_limits:
             lim_txt += f"  • {VEHICLE_TYPES.get(st.vehicle_type, st.vehicle_type)}"
         self.m_limit.set(lim_txt, accent=C["accent"] if st.limit else C["muted"])
+        candidate = st.pending_sign
+        pending_text = ""
+        if candidate is not None:
+            pending_text = (f"Đang xác minh biển {candidate.speed_value} km/h"
+                            if candidate.speed_value is not None else "Đang xác minh biển hết giới hạn")
+        self.pending_label.config(text=pending_text)
         ltxt = lane_text(st) or "Tự nhận diện theo làn / phương tiện"
         has_special = bool(st.lane_limits or st.vehicle_limits)
         if self.lane_lbl.cget("text") != ltxt:
@@ -1326,6 +1373,8 @@ class DesktopApp:
             self._sim_after = None
         self._stop_worker()
         self.voice.close()
+        if self._history_window is not None and self._history_window.winfo_exists():
+            self._history_window.close()
         self.root.destroy()
 
 

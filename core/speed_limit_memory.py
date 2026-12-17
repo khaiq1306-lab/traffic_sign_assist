@@ -58,6 +58,7 @@ class SpeedLimitMemory:
         # vừa gặp biển giới hạn/biển hết giới hạn mới (dùng để thoát chế độ giới hạn theo làn).
         self.change_seq = 0
         self.last_applied_cls: str | None = None
+        self.current_candidate: Detection | None = None
 
     @property
     def current_limit(self) -> int | None:
@@ -70,6 +71,7 @@ class SpeedLimitMemory:
         self._history.clear()
         self._missing_streak = 0
         self.last_applied_cls = None
+        self.current_candidate = None
 
     def _is_limit_cls(self, cls: str) -> bool:
         return cls == END_LIMIT_CLS or self.classes.get(cls) is not None
@@ -88,6 +90,7 @@ class SpeedLimitMemory:
         cands = [d for d in msg.detections
                  if d.conf >= self.conf_threshold and self._is_limit_cls(d.cls)]
         best = max(cands, key=_det_weight, default=None)
+        self.current_candidate = best
 
         # Chế độ chuỗi liên tiếp nghiêm ngặt (khi không bật window_size / max_gap)
         if self.window_size is None and self.max_gap <= 0:

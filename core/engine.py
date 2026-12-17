@@ -15,7 +15,7 @@ from core.alert_logic import AlertLogic
 from core.driving_score import compute_score
 from core.lane_speed import (DEFAULT_BOARD_CLASSES, EgoLaneTracker, LaneBoardMemory,
                              find_lane_boards, resolve_lane_limit)
-from core.messages import AlertMsg, DetectionMsg, LaneInfo, ProhibitionMsg, SpeedMsg, ViolationRecord
+from core.messages import AlertMsg, Detection, DetectionMsg, LaneInfo, ProhibitionMsg, SpeedMsg, ViolationRecord
 from core.prohibition import ProhibitionMonitor
 from core.speed_limit_memory import END_LIMIT_CLS, SpeedLimitMemory
 from core.vehicle_speed import (VEHICLE_TYPES, VehicleSpeedMemory, find_vehicle_signs,
@@ -53,6 +53,7 @@ class EngineState:
     vehicle_limits: dict[str, int] | None = None  # {sub_plate_key: speed_limit}
     vehicle_type: str = "car"                     # loại xe của người lái (car|bus|truck|container|motorbike)
     matched_vehicle_group: str | None = None      # khóa biển phụ khớp với vehicle_type
+    pending_sign: Detection | None = None         # biển đơn đang được xác minh trong khung hiện tại
 
 
 class Engine:
@@ -280,6 +281,10 @@ class Engine:
     def state(self) -> EngineState:
         recs = self._log.records()
         limit, idx, lane_src, limit_src, matched_veh = self._resolve()
+        pending = self._memory.current_candidate
+        if pending is not None and (pending.cls == self._memory.last_applied_cls
+                                    or pending.speed_value == limit):
+            pending = None
         return EngineState(
             limit=limit,
             speed=self._speed,
@@ -296,6 +301,7 @@ class Engine:
             vehicle_limits=dict(self._vehicle_limits) if self._vehicle_limits else None,
             vehicle_type=self._vehicle_type,
             matched_vehicle_group=matched_veh,
+            pending_sign=pending,
         )
 
     def end_trip(self, ts: float) -> tuple[int, list[ViolationRecord]]:

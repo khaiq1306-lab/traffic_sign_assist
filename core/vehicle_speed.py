@@ -19,6 +19,7 @@ Cơ chế:
 from __future__ import annotations
 
 from collections import Counter, deque
+from dataclasses import replace
 
 from core.messages import Detection
 
@@ -82,8 +83,7 @@ def attach_yolo_subplates(detections: list[Detection], classes: dict) -> list[De
                         best_dy = abs(dy)
                         matched = tag
             if matched is not None:
-                d = Detection(cls=d.cls, speed_value=d.speed_value, conf=d.conf,
-                              bbox=d.bbox, sub_plate=matched)
+                d = replace(d, sub_plate=matched)
         out.append(d)
     return out
 

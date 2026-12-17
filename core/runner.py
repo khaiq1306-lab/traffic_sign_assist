@@ -59,8 +59,9 @@ class Runner:
         if self._mode == "simulation":
             if sim.get("use_video"):
                 if self._frame_source is None:
+                    from core.sources.base import parse_video_source
                     from core.sources.video_source import VideoSource
-                    self._frame_source = VideoSource(sim.get("video") or 0)
+                    self._frame_source = VideoSource(parse_video_source(sim.get("video")))
                 from core.detector import Detector
                 self._detector = Detector.from_config(self.cfg)
                 if self._speed_source is None:
@@ -105,8 +106,9 @@ class Runner:
         if self._mode == "simulation":
             sim = self.cfg["simulation"]
             if sim.get("use_video"):
-                v = sim.get("video", "")
-                if v and not os.path.exists(v):
+                from core.sources.base import is_stream_url, parse_video_source
+                v = parse_video_source(sim.get("video"))
+                if isinstance(v, str) and not is_stream_url(v) and not os.path.exists(v):
                     errs.append(f"thiếu file video: {v}")
                 w = self.cfg["detector"]["weights"]
                 if not os.path.exists(w):

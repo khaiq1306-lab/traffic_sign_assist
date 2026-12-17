@@ -13,6 +13,27 @@ import numpy as np
 
 from core.messages import AlertMsg, ProhibitionMsg, SpeedMsg
 
+_STREAM_SCHEMES = ("http://", "https://", "rtsp://", "rtmp://")
+
+
+def is_stream_url(src: object) -> bool:
+    """True nếu nguồn là URL luồng mạng (HTTP/HTTPS/RTSP/RTMP)."""
+    return isinstance(src, str) and src.strip().lower().startswith(_STREAM_SCHEMES)
+
+
+def parse_video_source(raw: object) -> str | int:
+    """Chuẩn hoá nguồn video: rỗng -> 0, chuỗi số ('0', '1', ...) -> int, còn lại giữ chuỗi."""
+    if raw is None:
+        return 0
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    s = str(raw).strip()
+    if not s:
+        return 0
+    if s.isdigit():
+        return int(s)
+    return s
+
 
 class FrameSource(ABC):
     @abstractmethod

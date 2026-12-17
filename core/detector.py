@@ -12,6 +12,7 @@ Chạy thử: python -m core.detector <weights> <anh>
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 import yaml
 
 from core.messages import Detection, DetectionMsg
@@ -182,7 +183,8 @@ class Detector:
                 if ref is None or ref[2] < max(0.7, self._speed_cls.min_prob):
                     continue
                 added.append(Detection(cls=ref[0], speed_value=ref[1],
-                                       conf=round(ref[2] * 0.85, 4), bbox=box))
+                                       conf=round(ref[2] * 0.85, 4), bbox=box,
+                                       speednet_prediction=(ref[0], ref[2])))
         return added
 
     def detect(self, frame, frame_id: int, ts: float) -> DetectionMsg:
@@ -217,6 +219,8 @@ class Detector:
 
         dets = []
         for name, speed_value, conf, bbox in raw_items:
+            yolo_prediction = (name, conf)
+            refined = None
             if speed_value is not None:
                 has_sibling = _has_board_sibling(bbox, speed_bboxes)
                 if self._speed_cls is not None:
@@ -237,8 +241,9 @@ class Detector:
                 elif conf < self._conf:
                     continue
 
-            dets.append(Detection(cls=name, speed_value=speed_value,
-                                  conf=round(conf, 4), bbox=bbox))
+            dets.append(Detection(cls=name, speed_value=speed_value, conf=round(conf, 4), bbox=bbox,
+                                  yolo_prediction=yolo_prediction,
+                                  speednet_prediction=(refined[0], refined[2]) if refined else None))
         if self._expand_board:
             try:
                 dets.extend(self._expand_lane_board(frame, dets))
@@ -266,14 +271,12 @@ class Detector:
                 cx = (d.bbox[0] + d.bbox[2]) / 2.0
                 cy = (d.bbox[1] + d.bbox[3]) / 2.0
                 if any(bx1 <= cx <= bx2 and by1 <= cy <= by2 for bx1, by1, bx2, by2 in r415_boxes):
-                    d = Detection(cls=d.cls, speed_value=d.speed_value, conf=d.conf,
-                                  bbox=d.bbox, sub_plate="lane_blue")
+                    d = replace(d, sub_plate="lane_blue")
                 elif self._subplate_cls is not None:
                     try:
                         sp_tag, _ = self._subplate_cls.classify_below(frame, d.bbox)
                         if sp_tag is not None:
-                            d = Detection(cls=d.cls, speed_value=d.speed_value, conf=d.conf,
-                                          bbox=d.bbox, sub_plate=sp_tag)
+                            d = replace(d, sub_plate=sp_tag)
                     except Exception:
                         pass
             out.append(d)

@@ -14,6 +14,8 @@ class Detection:
     conf: float
     bbox: tuple[int, int, int, int]
     sub_plate: str | None = None  # "lane_blue" | "car_bus" | "truck_cont" | "motorbike" | None
+    yolo_prediction: tuple[str, float] | None = None
+    speednet_prediction: tuple[str, float] | None = None
 
 
 @dataclass
@@ -109,6 +111,9 @@ def from_json_line(line: str) -> Any:
                     conf=det["conf"],
                     bbox=tuple(det["bbox"]),
                     sub_plate=det.get("sub_plate"),
+                    yolo_prediction=tuple(det["yolo_prediction"]) if det.get("yolo_prediction") else None,
+                    speednet_prediction=(tuple(det["speednet_prediction"])
+                                         if det.get("speednet_prediction") else None),
                 ))
             lane = d.get("lane")
             lane_info = LaneInfo(**lane) if isinstance(lane, dict) else None
